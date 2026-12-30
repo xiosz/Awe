@@ -421,6 +421,24 @@ public final class AweClient {
         DYStreamStore.shared.clearAll()
     }
 
+    /// 打开 app 自动清理：视频缓存全清，非登录 Cookie 清掉。
+    /// 抖音域名下的 Cookie 是登录生态的一部分（sessionid 等），一律保留；只清其它域名和已过期的
+    public static func cleanOnLaunch() async {
+        await Task.detached(priority: .utility) { clearCache() }.value
+        URLCache.shared.removeAllCachedResponses()
+        func isLoginDomain(_ domain: String) -> Bool {
+            let d = domain.trimmingCharacters(in: CharacterSet(charactersIn: "."))
+            return ["douyin.com", "iesdouyin.com", "amemv.com", "snssdk.com"].contains { d == $0 || d.hasSuffix("." + $0) }
+        }
+        let store = WKWebsiteDataStore.default().httpCookieStore
+        for c in await store.allCookies() where !isLoginDomain(c.domain) || (c.expiresDate.map { $0 < .now } ?? false) {
+            await store.deleteCookie(c)
+        }
+        for c in HTTPCookieStorage.shared.cookies ?? [] where !isLoginDomain(c.domain) {
+            HTTPCookieStorage.shared.deleteCookie(c)
+        }
+    }
+
     // MARK: 私有
 
     private func page(_ fetch: () async throws -> (items: [DYAweme], cursor: String, hasMore: Bool)) async throws -> Page<Post> {
