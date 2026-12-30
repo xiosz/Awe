@@ -87,7 +87,7 @@ struct StreamFlash: View {
                     .contentShape(.capsule)
                 }
                 .buttonStyle(.plain)
-                .glassEffect(.regular.tint(.black.opacity(0.15)), in: .capsule)
+                .glassEffect(.clear, in: .capsule)
                 .transition(.blurReplace.combined(with: .offset(y: -8)))
             }
         }
@@ -252,7 +252,7 @@ struct ChannelBar: View {
             }
         }
         .padding(.horizontal, 16).frame(height: channelRowHeight)
-        .glassEffect(.regular.tint(.black.opacity(0.07)), in: .capsule)
+        .glassEffect(.clear, in: .capsule)
         .animation(.smooth(duration: 0.3), value: horizontalExpanded)
         .animation(.smooth(duration: 0.28), value: router.stream)
     }
@@ -533,7 +533,7 @@ private struct ChannelStrip: View, Animatable {
         }
         .frame(width: width + stretch, height: height, alignment: .top)
         .clipShape(shape)
-        .glassEffect(.regular.tint(.black.opacity(0.07)), in: shape)
+        .glassEffect(.clear, in: shape)
         .offset(y: motion.stretch.height)
     }
 
