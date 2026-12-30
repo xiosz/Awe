@@ -79,9 +79,12 @@ struct WatchScreen: View {
             let isWide = !theater && (geo.size.width >= 744 || (geo.size.width >= 640 && geo.size.width > geo.size.height))
             // 全屏看的时候底下那一条只在暂停、倍速、拖进度时出来，接着放就收走
             let isPaused = model.pool.clock.isPaused, isLive = model.current?.live != nil
-            let hidesBar = theater && !isClean && !isLive && !isPaused && !theaterControls && scrub == nil && model.pool.boost == nil
+            let hidesBarA: Bool = theater && !isClean && !isLive
+            let hidesBarB: Bool = !isPaused && !theaterControls && scrub == nil && model.pool.boost == nil
+            let hidesBar: Bool = hidesBarA && hidesBarB
             // 已经横着就一直放开，翻到竖屏视频也不会突然转回去
-            let turns = isFront && !router.showsLogin && (theater || isWideVideo && !showsPanel && !writes)
+            let turnsInner: Bool = theater || (isWideVideo && !showsPanel && !writes)
+            let turns: Bool = isFront && !router.showsLogin && turnsInner
             // 只有右边多出来的才是 Duo 的竖排系统栏，画面要让开；直板机横过来两边一样宽，画面照整块屏居中
             let rail = safe.trailing > safe.leading + 1 ? safe.trailing : 0
             // 半折时面板一直在：立着用在下半屏，当书拿在右半边
@@ -89,7 +92,9 @@ struct WatchScreen: View {
             // 宽屏：胶囊原地长成面板，停在左边
             let docks = fold == nil && isWide && showsPanel
             // 视频页顶部的频道栏：竖屏、没系统侧栏（Duo 外屏不显示，展开/直板机才有）、没折、主流、非沉浸状态
-            let showsChannels = isMain && fold == nil && rail == 0 && geo.size.height > geo.size.width && !isClean && !showsPanel && !writes
+            let channelsA: Bool = isMain && fold == nil && rail == 0
+            let channelsB: Bool = geo.size.height > geo.size.width && !isClean && !showsPanel && !writes
+            let showsChannels: Bool = channelsA && channelsB
             let below = fold.map { $0.isTabletop ? full - $0.first.maxY : 0 } ?? (isWide ? 0 : sheetHeight)
             let layout = Layout(safe: safe, full: full, width: width, fold: fold, theater: theater, isWide: isWide,
                                 isPaused: isPaused, isLive: isLive, hidesBar: hidesBar, rail: rail, side: side,
@@ -121,8 +126,11 @@ struct WatchScreen: View {
             }
             // 首页推荐左滑进作者主页（频道切换走顶部频道栏，不再靠横滑）
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
-                guard isMain, router.stream == .recommended, !theater, !showsPanel, !writes, !isClean, !showsTools,
-                      g.translation.width < -70, abs(g.translation.height) < 50, g.startLocation.y < full - 150,
+                let stateOK: Bool = isMain && router.stream == .recommended && !theater
+                let overlayOK: Bool = !showsPanel && !writes && !isClean && !showsTools
+                let swipeOK: Bool = g.translation.width < -70 && abs(g.translation.height) < 50
+                let startOK: Bool = g.startLocation.y < full - 150
+                guard stateOK, overlayOK, swipeOK, startOK,
                       let post = model.current, post.live == nil else { return }
                 router.open(.author(post.author))
             })
@@ -153,7 +161,8 @@ struct WatchScreen: View {
         }
         .background(Color(AmbientView.base))
         .overlay {
-            if isMain, isFront, !guideSeen, !model.posts.isEmpty, !isClean {
+            let guideOK: Bool = isMain && isFront && !guideSeen && !model.posts.isEmpty && !isClean
+            if guideOK {
                 GuideOverlay { guideSeen = true }.transition(.opacity)
             }
         }
@@ -260,13 +269,20 @@ struct WatchScreen: View {
         let below = l.below
         Color(AmbientView.base).onTapGesture { showsTools = false }
         pages(isLocked: theater) { m, isCurrent in
-            FeedPager(model: m, isFront: isCurrent && isFront, scene: scenePhase, isClean: isClean && isCurrent, canZoom: fold == nil && !showsPanel && !writes,
+            let canZoom: Bool = fold == nil && !showsPanel && !writes
+            let rightInset: CGFloat = (fold == nil || side == 0) ? rail : side
+            let systemRight: CGFloat = (fold == nil || side == 0) ? rail : 0
+            let obstruction: CGFloat = fold == nil ? 0 : below
+            let dockInset: CGFloat = docks ? safe.leading + 12 + Self.sideWidth + 12 : 0
+            let closesOnTap: Bool = showsTools || (fold == nil && showsPanel)
+            let scrollEnabled: Bool = isWide || fold != nil || !showsPanel
+            FeedPager(model: m, isFront: isCurrent && isFront, scene: scenePhase, isClean: isClean && isCurrent, canZoom: canZoom,
                       // 键盘也算在 safe.bottom 里，画面不跟着它动
-                      safe: UIEdgeInsets(top: safe.top, left: safe.leading, bottom: min(safe.bottom, 40), right: fold == nil || side == 0 ? rail : side),
+                      safe: UIEdgeInsets(top: safe.top, left: safe.leading, bottom: min(safe.bottom, 40), right: rightInset),
                       // 面板直接盖在画面上，画面不动。只有半折时才分成两半，各占一边
-                      systemRight: fold == nil || side == 0 ? rail : 0, obstruction: fold == nil ? 0 : below,
-                      dock: docks ? safe.leading + 12 + Self.sideWidth + 12 : 0, closesOnTap: showsTools || fold == nil && showsPanel,
-                      isScrollEnabled: isWide || fold != nil || !showsPanel,
+                      systemRight: systemRight, obstruction: obstruction,
+                      dock: dockInset, closesOnTap: closesOnTap,
+                      isScrollEnabled: scrollEnabled,
                       onDoubleTap: doubleTapped, onTap: tapped,
                       onSpread: { withAnimation(Self.shrink) { isClean = true; showsTools = false; readsAll = false } },
                       onZoom: { on in withAnimation(Self.shrink) { isZoomed = on } },
@@ -323,7 +339,7 @@ struct WatchScreen: View {
             .animation(.smooth(duration: 0.25), value: post.id)
             .animation(.smooth(duration: 0.2), value: scrub == nil)
                 // 竖屏视频两边空着的时候，玻璃条收在画面里面
-                .frame(maxWidth: isWide ? docks ? Self.sideWidth : 340 : barWidth(media, in: box.width - strip), alignment: .leading)
+                .frame(maxWidth: barMaxWidth(isWide: isWide, docks: docks, media: media, strip: strip, boxWidth: box.width), alignment: .leading)
                 .padding(.horizontal, 12)
                 // 系统栏在左边时，面板要让开它；胶囊矮，碰不到
                 .padding(.leading, docks ? safe.leading : 0)
@@ -339,6 +355,11 @@ struct WatchScreen: View {
         }
     }
 
+    private func barMaxWidth(isWide: Bool, docks: Bool, media: CGFloat, strip: CGFloat, boxWidth: CGFloat) -> CGFloat {
+        if isWide { return docks ? Self.sideWidth : 340 }
+        return barWidth(media, in: boxWidth - strip)
+    }
+
     /// 图集进度和倍速小胶囊
     @ViewBuilder private func stageBadges(_ l: Layout) -> some View {
         let safe = l.safe, fold = l.fold, theater = l.theater, hidesBar = l.hidesBar
@@ -348,7 +369,7 @@ struct WatchScreen: View {
                 .padding(.leading, docks ? Self.sideWidth + 12 + safe.leading : 0)
                 .padding(.trailing, fold == nil ? safe.trailing : side)
                 // 当书拿时底下还有进度条，让到它上面
-                .padding(.bottom, below > 40 ? below + 12 : docks ? Self.barBottom(safe) : Self.barBottom(safe) + 56)
+                .padding(.bottom, badgeBottom(below: below, docks: docks, safe: safe))
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
                 .allowsHitTesting(false)
                 .transition(.opacity)
@@ -369,12 +390,18 @@ struct WatchScreen: View {
         }
     }
 
+    private func badgeBottom(below: CGFloat, docks: Bool, safe: EdgeInsets) -> CGFloat {
+        if below > 40 { return below + 12 }
+        return docks ? Self.barBottom(safe) : Self.barBottom(safe) + 56
+    }
+
     /// 半折时另一半的面板和控制
     @ViewBuilder private func foldLayer(_ l: Layout) -> some View {
         let safe = l.safe, width = l.width, fold = l.fold
         if let fold, let post = model.current {
+          let deckBottom: CGFloat = max(min(safe.bottom, 40) - 12, 12)
           deck(post, in: fold.second, trailing: fold.isTabletop ? 0 : safe.trailing, holdsControls: fold.isTabletop,
-               bottom: max(min(safe.bottom, 40) - 12, 12))
+               bottom: deckBottom)
               // 工具条开着时，点评论这边也是先收起它
               .overlay { if showsTools { Color.clear.contentShape(.rect).onTapGesture { showsTools = false } } }
           if !fold.isTabletop {
@@ -422,13 +449,19 @@ struct WatchScreen: View {
           let isBeside = (width - 460) / 2 > CornerButtons.size.width + 24
           let bottom = fold.map { $0.first.maxY - 20 } ?? full - Self.barBottom(safe) - (isBeside ? 0 : 62 + 12)
           // 长按拖到的位置（记住的 + 正在拖的），收在屏幕里
-          let cx = min(max(width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2 + CGFloat(toolDX) + press.drag.width, 35), width - 35)
-          let cy = min(max(bottom - CornerButtons.size.height / 2 + CGFloat(toolDY) + press.drag.height, 70), full - 70)
+          let baseX: CGFloat = width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2
+          let rawX: CGFloat = baseX + CGFloat(toolDX) + press.drag.width
+          let cx: CGFloat = min(max(rawX, 35), width - 35)
+          let baseY: CGFloat = bottom - CornerButtons.size.height / 2
+          let rawY: CGFloat = baseY + CGFloat(toolDY) + press.drag.height
+          let cy: CGFloat = min(max(rawY, 70), full - 70)
           CornerButtons(press: press, isOpen: isToolsUp, badge: router.allUnread,
                         isShown: sheetHeight <= 40 && !writes && scrub == nil)
               .position(x: cx, y: cy)
           // 横屏按钮在工具条上方；工具条展开时隐藏
-          if isWideVideo, Orientation.shared.isSlab, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
+          let entryOK: Bool = isWideVideo && Orientation.shared.isSlab && !isToolsUp
+          let entryOK2: Bool = !showsPanel && !writes && sheetHeight <= 40
+          if entryOK, entryOK2 {
               theaterEntry.position(x: cx, y: cy - CornerButtons.size.height / 2 - 32)
           }
       }
@@ -438,9 +471,12 @@ struct WatchScreen: View {
     @ViewBuilder private func toolsLayer(_ l: Layout) -> some View {
         let safe = l.safe, full = l.full, width = l.width, theater = l.theater
         let isWide = l.isWide, isPaused = l.isPaused, isLive = l.isLive
+        let toolsRoom: CGFloat = hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y
+        let clampedCenterX: CGFloat = min(max(press.center.x, 122), max(width - 122, 122))
+        let edgeShift: CGFloat = clampedCenterX - press.center.x
         WatchTools(model: model, isMain: isMain, press: press, namesOnRight: press.center.x < width / 2,
-                 room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip,
-                 edgeShift: min(max(press.center.x, 122), max(width - 122, 122)) - press.center.x, isOpen: $showsTools) { up in
+                 room: toolsRoom, opensUp: !hasStrip,
+                 edgeShift: edgeShift, isOpen: $showsTools) { up in
           isToolsUp = up
           // 从底下长上来的面板会盖住工具条；停在旁边的不碍事
           if up, !isWide { showsPanel = false }
@@ -448,7 +484,9 @@ struct WatchScreen: View {
       .position(x: press.center.x + (hasStrip ? CGFloat(toolDX) + press.drag.width : 0),
                 y: press.center.y + (hasStrip ? CGFloat(toolDY) + press.drag.height : 0))
       // 单独进来看的横屏视频：右上角放全屏入口（主流那条在频道栏旁边）
-      if hasStrip, isWideVideo, Orientation.shared.isSlab, !theater, !isClean, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
+      let stripEntryA: Bool = hasStrip && isWideVideo && Orientation.shared.isSlab && !theater
+      let stripEntryB: Bool = !isClean && !isToolsUp && !showsPanel && !writes && sheetHeight <= 40
+      if stripEntryA, stripEntryB {
           theaterEntry
               .padding(.trailing, 14).padding(.top, safe.top + 2)
               .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -463,10 +501,14 @@ struct WatchScreen: View {
                   .glassEffect(.clear, in: .circle)
           }
           .buttonStyle(.plain).accessibilityLabel("退出全屏")
-          .opacity(!isClean && (isPaused || isLive || theaterControls) ? 1 : 0)
-          .animation(.smooth(duration: 0.35), value: !isClean && (isPaused || isLive || theaterControls))
+          .opacity(exitShown(isPaused: isPaused, isLive: isLive) ? 1 : 0)
+          .animation(.smooth(duration: 0.35), value: exitShown(isPaused: isPaused, isLive: isLive))
           .position(x: safe.leading + 12 + 22, y: safe.top + 12 + 22)
       }
+    }
+
+    private func exitShown(isPaused: Bool, isLive: Bool) -> Bool {
+        !isClean && (isPaused || isLive || theaterControls)
     }
 
     /// 菜单展开时才观察播放和互动变化。键盘、辅助功能也能触发这些操作。
@@ -506,7 +548,7 @@ struct WatchScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: Binding(get: { router.stream }, set: { if let s = $0, isFront { router.stream = s } }))
             .scrollIndicators(.hidden)
-            .scrollDisabled(showsPanel || writes || showsTools || isClean || isLocked || router.stream == .recommended)
+            .scrollDisabled(scrollLocked(isLocked: isLocked))
             .onScrollPhaseChange { old, phase, at in
                 isSwiping = phase == .interacting || phase == .decelerating
                 // 已经在最前面了还往右拉：回首页
@@ -515,6 +557,12 @@ struct WatchScreen: View {
         } else if !model.posts.isEmpty {
             page(model, true)
         }
+    }
+
+    private func scrollLocked(isLocked: Bool) -> Bool {
+        let a: Bool = showsPanel || writes || showsTools
+        let b: Bool = isClean || isLocked || router.stream == .recommended
+        return a || b
     }
 
     private static let shrink = Animation.spring(duration: 0.36, bounce: 0.14)
@@ -526,7 +574,10 @@ struct WatchScreen: View {
     /// 宽屏上的胶囊和评论面板是同一块玻璃：点一下从原地往上长，收起来又缩回胶囊。
     /// 里面的东西贴着上沿走，头像和名字从胶囊里一路升到面板顶上
     private func dock(_ post: Post, isOpen: Bool, height: CGFloat) -> some View {
-        let width: CGFloat = isOpen ? Self.sideWidth : clean?.width(post) ?? 340, shape = RoundedRectangle(cornerRadius: isOpen ? 32 : 27, style: .continuous)
+        let closedWidth: CGFloat = clean?.width(post) ?? 340
+        let width: CGFloat = isOpen ? Self.sideWidth : closedWidth
+        let shape = RoundedRectangle(cornerRadius: isOpen ? 32 : 27, style: .continuous)
+        let dockHeight: CGFloat = isOpen ? height : (isClean ? 44 : 62)
         return ZStack(alignment: .topLeading) {
             if isOpen {
                 // 一开始就按最终大小排好，长的过程里不重排
@@ -540,7 +591,7 @@ struct WatchScreen: View {
                     .transition(.opacity)
             }
         }
-        .frame(width: width, height: isOpen ? height : isClean ? 44 : 62, alignment: .topLeading)
+        .frame(width: width, height: dockHeight, alignment: .topLeading)
         .clipShape(shape)
         .glassEffect(isOpen ? .regular : .clear, in: shape)
     }
@@ -581,7 +632,9 @@ struct WatchScreen: View {
 
     /// 画面差不多和屏幕一样宽时，左右边跟画面对齐；画面窄就收在它里面
     private func barWidth(_ media: CGFloat, in stage: CGFloat) -> CGFloat {
-        media > stage - 60 ? 460 : min(max(media - 24, 300), 460)
+        if media > stage - 60 { return 460 }
+        let inner: CGFloat = min(max(media - 24, 300), 460)
+        return inner
     }
 
     // MARK: 轮盘
@@ -600,11 +653,14 @@ struct WatchScreen: View {
     }
 
     private func wheelBegan(_ p: CGPoint, width: CGFloat, full: CGFloat) {
-        guard !isClean, !showsPanel, let post = model.current, !post.isGallery, post.live == nil else { return }
+        let wheelOK: Bool = !isClean && !showsPanel
+        guard wheelOK, let post = model.current, !post.isGallery, post.live == nil else { return }
         // 圆心收一收，让四颗都落在屏幕里
         let edge = VideoWheel.radius + 70
         wheelPostID = post.id
-        wheelCenter = CGPoint(x: min(max(p.x, edge), width - edge), y: min(max(p.y, edge), full - edge))
+        let centerX: CGFloat = min(max(p.x, edge), width - edge)
+        let centerY: CGFloat = min(max(p.y, edge), full - edge)
+        wheelCenter = CGPoint(x: centerX, y: centerY)
         wheelMain = nil
     }
 
@@ -624,7 +680,8 @@ struct WatchScreen: View {
         let center = wheelCenter, m = wheelMain
         let postID = wheelPostID
         cancelWheel()
-        guard committed, isFront, scenePhase == .active, let post = model.current, post.id == postID, let m else { return }
+        let endOK: Bool = committed && isFront && scenePhase == .active
+        guard endOK, let post = model.current, post.id == postID, let m else { return }
         // 清晰度：松手后弹档位条让你选；其余直接执行
         if m == 0, !post.qualities.isEmpty {
             withAnimation(.smooth(duration: 0.2)) { qualityAt = center?.y }
