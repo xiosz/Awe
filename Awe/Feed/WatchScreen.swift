@@ -91,210 +91,15 @@ struct WatchScreen: View {
             // 视频页顶部的频道栏：竖屏、没系统侧栏（Duo 外屏不显示，展开/直板机才有）、没折、主流、非沉浸状态
             let showsChannels = isMain && fold == nil && rail == 0 && geo.size.height > geo.size.width && !isClean && !showsPanel && !writes
             let below = fold.map { $0.isTabletop ? full - $0.first.maxY : 0 } ?? (isWide ? 0 : sheetHeight)
+            let layout = Layout(safe: safe, full: full, width: width, fold: fold, theater: theater, isWide: isWide,
+                                isPaused: isPaused, isLive: isLive, hidesBar: hidesBar, rail: rail, side: side,
+                                docks: docks, showsChannels: showsChannels, below: below)
             ZStack {
-              ZStack {
-                // 还没有作品时点空白处也能收起工具条，有了就由画面自己处理
-                Color(AmbientView.base).onTapGesture { showsTools = false }
-                pages(isLocked: theater) { m, isCurrent in
-                    FeedPager(model: m, isFront: isCurrent && isFront, scene: scenePhase, isClean: isClean && isCurrent, canZoom: fold == nil && !showsPanel && !writes,
-                              // 键盘也算在 safe.bottom 里，画面不跟着它动
-                              safe: UIEdgeInsets(top: safe.top, left: safe.leading, bottom: min(safe.bottom, 40), right: fold == nil || side == 0 ? rail : side),
-                              // 面板直接盖在画面上，画面不动。只有半折时才分成两半，各占一边
-                              systemRight: fold == nil || side == 0 ? rail : 0, obstruction: fold == nil ? 0 : below,
-                              dock: docks ? safe.leading + 12 + Self.sideWidth + 12 : 0, closesOnTap: showsTools || fold == nil && showsPanel,
-                              isScrollEnabled: isWide || fold != nil || !showsPanel,
-                              onDoubleTap: doubleTapped, onTap: tapped,
-                              onSpread: { withAnimation(Self.shrink) { isClean = true; showsTools = false; readsAll = false } },
-                              onZoom: { on in withAnimation(Self.shrink) { isZoomed = on } },
-                              onExitClean: { withAnimation(Self.shrink) { isClean = false; isZoomed = false } },
-                              topGap: showsChannels ? 48 : 0)
-                }
-                if !model.posts.isEmpty {
-                    HeartLayer(hearts: hearts)
-                }
-                if isMain, router.stream == .nearby, Locator.shared.city == nil { CityMissing() } else { FeedPlaceholder(model: model) }
-                if fold == nil, let post = model.current {
-                    let box = CGSize(width: width, height: full)
-                    let media = FeedCell.mediaSize(post, in: box, strip: rail).width
-                    // 画面铺到系统栏底下时，玻璃条也跟着放宽；那一栏只占上半截
-                    let strip = media > box.width - rail + 1 ? 0 : rail
-                    VStack(spacing: 12) {
-                        // 面板开着、正在拖进度时让画面干净
-                        let hidesText = isClean || theater || docks || scrub != nil || writes || post.live != nil
-                        if !hidesText, !post.isGallery {
-                            DanmakuSwitch(write: write).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.bottom, -14).transition(.opacity)
-                        }
-                        if !hidesText, !post.words.isEmpty {
-                            CaptionText(post: post, isOpen: readsAll, hit: $captionHit).id(post.id).padding(.horizontal, 6)
-                                .padding(.trailing, !hasStrip && (width - 460) / 2 <= CornerButtons.size.width + 24 ? CornerButtons.size.width + 4 : 0).transition(.opacity)
-                        }
-                        if post.isGallery, !docks, !isClean { PageBar(clock: model.pool.clock).padding(.horizontal, 16).allowsHitTesting(false) }
-                        if writes {
-                            DanmakuBar { try await model.pool.sendDanmaku($0) } close: { withAnimation(.smooth(duration: 0.3)) { writes = false } }
-                                .transition(.blurReplace)
-                        } else if isWide {
-                            dock(post, isOpen: docks, height: full - safe.top - 8 - Self.barBottom(safe))
-                                .matchedTransitionSource(id: "panel", in: glass)
-                                .transition(.blurReplace)
-                        } else {
-                            GlassBar(post: post, model: model, isCompact: theater && !isLive, clean: clean, locksSpeed: locksSpeed, scrub: $scrub, burst: { hearts.pop(at: $0, size: 40) }) {
-                                // 横着没有地方放评论
-                                guard !theater || isLive else { return }
-                                opened(post)
-                                // 面板还没长出来，玻璃条就先淡掉
-                                if post.live == nil { sheetHeight = full * Self.panelFraction }
-                            }
-                            .frame(width: clean?.width(post)).frame(maxWidth: .infinity)
-                            .matchedTransitionSource(id: "panel", in: glass)
-                            .transition(.blurReplace)
-                        }
-                    }
-                    .animation(.smooth(duration: 0.25), value: post.id)
-                    .animation(.smooth(duration: 0.2), value: scrub == nil)
-                        // 竖屏视频两边空着的时候，玻璃条收在画面里面
-                        .frame(maxWidth: isWide ? docks ? Self.sideWidth : 340 : barWidth(media, in: box.width - strip), alignment: .leading)
-                        .padding(.horizontal, 12)
-                        // 系统栏在左边时，面板要让开它；胶囊矮，碰不到
-                        .padding(.leading, docks ? safe.leading : 0)
-                        .padding(.trailing, isWide ? 0 : strip)
-                        .padding(.bottom, Self.barBottom(safe))
-                        // 宽屏放左下角，中间留给视频自带的字幕
-                        // 下限写 0，尺寸就只跟屏幕走。不然展开的面板比安全区高，整层会被它撑住，画面铺不到屏幕底
-                        .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: isWide ? .bottomLeading : .bottom)
-                        .opacity(sheetHeight > 40 || isSwiping ? 0 : 1)
-                        .animation(.smooth(duration: 0.2), value: sheetHeight > 40 || isSwiping)
-                        .opacity(hidesBar ? 0 : 1)
-                        .animation(.smooth(duration: 0.35), value: hidesBar)
-                }
-                // 玻璃条被面板盖住，或者在半折的另一半时，图集的进度留在图下面
-                if fold != nil || below > 40 || docks, model.current?.isGallery == true {
-                    PageBar(clock: model.pool.clock).frame(maxWidth: 240).padding(.horizontal, 24)
-                        .padding(.leading, docks ? Self.sideWidth + 12 + safe.leading : 0)
-                        .padding(.trailing, fold == nil ? safe.trailing : side)
-                        // 当书拿时底下还有进度条，让到它上面
-                        .padding(.bottom, below > 40 ? below + 12 : docks ? Self.barBottom(safe) : Self.barBottom(safe) + 56)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
-                        .allowsHitTesting(false)
-                        .transition(.opacity)
-                }
-                // 横屏控制条隐藏时，长按倍速只剩一颗小胶囊
-                if theater, hidesBar, let b = model.pool.boost {
-                    SpeedLabel(speed: b, locks: false).padding(.horizontal, 14).frame(height: 36).glassEffect(.clear, in: .capsule)
-                        .padding(.top, safe.top + 10)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                        .transition(.opacity)
-                }
-                // 玻璃条被面板盖住的时候，倍速提示浮在画面上
-                if let b = model.pool.boost, below > 40 || docks {
-                    SpeedLabel(speed: b, locks: locksSpeed).padding(.horizontal, 18).frame(height: 44).glassEffect(.clear, in: .capsule)
-                        .padding(.top, safe.top + 12).padding(.trailing, safe.trailing)
-                        .frame(maxHeight: .infinity, alignment: .top)
-                        .transition(.opacity)
-                }
-              }
-              .animation(.smooth(duration: 0.2), value: model.pool.boost == nil)
-              .sensoryFeedback(trigger: model.pool.boost != nil) { was, now in now && !was ? .impact(weight: .medium, intensity: 0.9) : nil }
-              .gesture(SpeedHold(pool: model.pool, locks: $locksSpeed, width: width,
-                                 wheel: WheelHold(began: { wheelBegan($0, width: width, full: full) },
-                                                  moved: { wheelMoved($0) }, ended: wheelEnded)) {
-                  model.current.map { !$0.isGallery && $0.live == nil } == true && !writes
-              })
-              .overlay {
-                  if let c = wheelCenter, let post = model.current {
-                      RadialWheel(center: c, petals: wheelPetals(post), selected: wheelMain)
-                  }
-              }
-              .overlay {
-                  if let y = qualityAt, let post = model.current {
-                      QualityPicker(width: width, y: y, levels: [.auto] + post.qualities,
-                                    current: model.pool.clock.pendingQuality ?? model.pool.clock.quality,
-                                    pick: { model.pool.setQuality($0); withAnimation(.smooth(duration: 0.2)) { qualityAt = nil } },
-                                    dismiss: { withAnimation(.smooth(duration: 0.2)) { qualityAt = nil } })
-                          .transition(.opacity)
-                  }
-              }
-              .animation(.smooth(duration: 0.2), value: qualityAt)
-              .sensoryFeedback(.selection, trigger: wheelMain)
-              if let fold, let post = model.current {
-                  deck(post, in: fold.second, trailing: fold.isTabletop ? 0 : safe.trailing, holdsControls: fold.isTabletop,
-                       bottom: max(min(safe.bottom, 40) - 12, 12))
-                      // 工具条开着时，点评论这边也是先收起它
-                      .overlay { if showsTools { Color.clear.contentShape(.rect).onTapGesture { showsTools = false } } }
-                  if !fold.isTabletop {
-                      // 当书拿：进度和前后翻放左页底下，和右页的输入框在一条线上。作者和文案右页里有，这里不重复
-                      controls(post).padding(.horizontal, 16)
-                          .padding(.bottom, Self.barBottom(safe))
-                          .frame(width: fold.first.width, height: fold.first.height, alignment: .bottom)
-                          .position(x: fold.first.midX, y: fold.first.midY)
-                          .transition(.opacity)
-                  }
-              }
-              // 顶部：当前频道的胶囊（居左，划动在胶囊里反馈切换）+ 搜索
-              if showsChannels {
-                  HStack(alignment: .top, spacing: 10) {
-                      ChannelBar(expanded: $channelMenuOpen, isSwiping: isSwiping)
-                          .background { if channelMenuOpen { channelMenuObserver } }
-                          .onDisappear { channelMenuOpen = false }
-                      Spacer(minLength: 8)
-                      Button { router.open(.search) } label: {
-                          Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
-                              .frame(width: 40, height: 40).contentShape(.circle)
-                              .glassEffect(.clear, in: .circle)
-                      }
-                      .buttonStyle(.plain)
-                      .accessibilityLabel("搜索")
-                  }
-                  .padding(.horizontal, 14)
-                  .padding(.top, safe.top + 2)
-                  .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-              } else if isMain, !theater {
-                  StreamFlash(stream: router.stream, isSwiping: isSwiping)
-                      .position(x: (width - safe.trailing + safe.leading) / 2, y: press.barY)
-              }
-              if !hasStrip, !isClean, !theater {
-                  // 胶囊旁边放得下就和它齐平，放不下就在它上面；桌面那样立着时在上半屏的画面角上
-                  let isBeside = (width - 460) / 2 > CornerButtons.size.width + 24
-                  let bottom = fold.map { $0.first.maxY - 20 } ?? full - Self.barBottom(safe) - (isBeside ? 0 : 62 + 12)
-                  // 长按拖到的位置（记住的 + 正在拖的），收在屏幕里
-                  let cx = min(max(width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2 + CGFloat(toolDX) + press.drag.width, 35), width - 35)
-                  let cy = min(max(bottom - CornerButtons.size.height / 2 + CGFloat(toolDY) + press.drag.height, 70), full - 70)
-                  CornerButtons(press: press, isOpen: isToolsUp, badge: router.allUnread,
-                                isShown: sheetHeight <= 40 && !writes && scrub == nil)
-                      .position(x: cx, y: cy)
-                  // 横屏按钮在工具条上方；工具条展开时隐藏
-                  if isWideVideo, Orientation.shared.isSlab, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
-                      theaterEntry.position(x: cx, y: cy - CornerButtons.size.height / 2 - 32)
-                  }
-              }
-              WatchTools(model: model, isMain: isMain, press: press, namesOnRight: press.center.x < width / 2,
-                         room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip,
-                         edgeShift: min(max(press.center.x, 122), max(width - 122, 122)) - press.center.x, isOpen: $showsTools) { up in
-                  isToolsUp = up
-                  // 从底下长上来的面板会盖住工具条；停在旁边的不碍事
-                  if up, !isWide { showsPanel = false }
-              }
-              .position(x: press.center.x + (hasStrip ? CGFloat(toolDX) + press.drag.width : 0),
-                        y: press.center.y + (hasStrip ? CGFloat(toolDY) + press.drag.height : 0))
-              // 单独进来看的横屏视频：右上角放全屏入口（主流那条在频道栏旁边）
-              if hasStrip, isWideVideo, Orientation.shared.isSlab, !theater, !isClean, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
-                  theaterEntry
-                      .padding(.trailing, 14).padding(.top, safe.top + 2)
-                      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
-                      .transition(.opacity)
-              }
-              // 全屏看时的退出，和底下那一条一起进出
-              if theater {
-                  Button { Orientation.shared.turn(landscape: false) } label: {
-                      Image(systemName: "chevron.down")
-                          .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
-                          .frame(width: 44, height: 44).contentShape(.circle)
-                          .glassEffect(.clear, in: .circle)
-                  }
-                  .buttonStyle(.plain).accessibilityLabel("退出全屏")
-                  .opacity(!isClean && (isPaused || isLive || theaterControls) ? 1 : 0)
-                  .animation(.smooth(duration: 0.35), value: !isClean && (isPaused || isLive || theaterControls))
-                  .position(x: safe.leading + 12 + 22, y: safe.top + 12 + 22)
-              }
+                stage(layout)
+                foldLayer(layout)
+                topLayer(layout)
+                cornerLayer(layout)
+                toolsLayer(layout)
             }
             // 转屏、折叠以后按钮换了地方
             .onChange(of: geo.frame(in: .global)) { showsTools = false; channelMenuOpen = false }
@@ -387,6 +192,273 @@ struct WatchScreen: View {
         }
         .onChange(of: scenePhase) { _, phase in if phase != .active { cancelWheel(); channelMenuOpen = false } }
         .onChange(of: showsPanel) { _, on in if on { showsTools = false } else { closePanel() } }
+    }
+
+    /// body 里算好的布局量，打包传给各层子视图，避免一个巨型表达式
+    private struct Layout {
+        let safe: EdgeInsets
+        let full: CGFloat
+        let width: CGFloat
+        let fold: Fold?
+        let theater: Bool
+        let isWide: Bool
+        let isPaused: Bool
+        let isLive: Bool
+        let hidesBar: Bool
+        let rail: CGFloat
+        let side: CGFloat
+        let docks: Bool
+        let showsChannels: Bool
+        let below: CGFloat
+    }
+
+    /// 画面层：视频页 + 底部玻璃条 + 倍速提示，带长按倍速手势
+    private func stage(_ l: Layout) -> some View {
+        let width = l.width, full = l.full
+        return ZStack {
+            pagesLayer(l)
+            bottomLayer(l)
+            stageBadges(l)
+        }
+      .animation(.smooth(duration: 0.2), value: model.pool.boost == nil)
+      .sensoryFeedback(trigger: model.pool.boost != nil) { was, now in now && !was ? .impact(weight: .medium, intensity: 0.9) : nil }
+      .gesture(SpeedHold(pool: model.pool, locks: $locksSpeed, width: width,
+                         wheel: WheelHold(began: { wheelBegan($0, width: width, full: full) },
+                                          moved: { wheelMoved($0) }, ended: wheelEnded)) {
+          model.current.map { !$0.isGallery && $0.live == nil } == true && !writes
+      })
+      .overlay {
+          if let c = wheelCenter, let post = model.current {
+              RadialWheel(center: c, petals: wheelPetals(post), selected: wheelMain)
+          }
+      }
+      .overlay {
+          if let y = qualityAt, let post = model.current {
+              QualityPicker(width: width, y: y, levels: [.auto] + post.qualities,
+                            current: model.pool.clock.pendingQuality ?? model.pool.clock.quality,
+                            pick: { model.pool.setQuality($0); withAnimation(.smooth(duration: 0.2)) { qualityAt = nil } },
+                            dismiss: { withAnimation(.smooth(duration: 0.2)) { qualityAt = nil } })
+                  .transition(.opacity)
+          }
+      }
+      .animation(.smooth(duration: 0.2), value: qualityAt)
+      .sensoryFeedback(.selection, trigger: wheelMain)
+    }
+
+    /// 画面和占位
+    @ViewBuilder private func pagesLayer(_ l: Layout) -> some View {
+        let safe = l.safe, fold = l.fold, theater = l.theater, isWide = l.isWide
+        let rail = l.rail, side = l.side, docks = l.docks, showsChannels = l.showsChannels
+        let below = l.below
+        Color(AmbientView.base).onTapGesture { showsTools = false }
+        pages(isLocked: theater) { m, isCurrent in
+            FeedPager(model: m, isFront: isCurrent && isFront, scene: scenePhase, isClean: isClean && isCurrent, canZoom: fold == nil && !showsPanel && !writes,
+                      // 键盘也算在 safe.bottom 里，画面不跟着它动
+                      safe: UIEdgeInsets(top: safe.top, left: safe.leading, bottom: min(safe.bottom, 40), right: fold == nil || side == 0 ? rail : side),
+                      // 面板直接盖在画面上，画面不动。只有半折时才分成两半，各占一边
+                      systemRight: fold == nil || side == 0 ? rail : 0, obstruction: fold == nil ? 0 : below,
+                      dock: docks ? safe.leading + 12 + Self.sideWidth + 12 : 0, closesOnTap: showsTools || fold == nil && showsPanel,
+                      isScrollEnabled: isWide || fold != nil || !showsPanel,
+                      onDoubleTap: doubleTapped, onTap: tapped,
+                      onSpread: { withAnimation(Self.shrink) { isClean = true; showsTools = false; readsAll = false } },
+                      onZoom: { on in withAnimation(Self.shrink) { isZoomed = on } },
+                      onExitClean: { withAnimation(Self.shrink) { isClean = false; isZoomed = false } },
+                      topGap: showsChannels ? 48 : 0)
+        }
+        if !model.posts.isEmpty {
+            HeartLayer(hearts: hearts)
+        }
+        if isMain, router.stream == .nearby, Locator.shared.city == nil { CityMissing() } else { FeedPlaceholder(model: model) }
+    }
+
+    /// 文案、弹幕入口和底部玻璃条
+    @ViewBuilder private func bottomLayer(_ l: Layout) -> some View {
+        let safe = l.safe, full = l.full, width = l.width, theater = l.theater
+        let isWide = l.isWide, isLive = l.isLive, hidesBar = l.hidesBar, rail = l.rail
+        let docks = l.docks, fold = l.fold
+        if fold == nil, let post = model.current {
+            let box = CGSize(width: width, height: full)
+            let media = FeedCell.mediaSize(post, in: box, strip: rail).width
+            // 画面铺到系统栏底下时，玻璃条也跟着放宽；那一栏只占上半截
+            let strip = media > box.width - rail + 1 ? 0 : rail
+            VStack(spacing: 12) {
+                // 面板开着、正在拖进度时让画面干净
+                let hidesText = isClean || theater || docks || scrub != nil || writes || post.live != nil
+                if !hidesText, !post.isGallery {
+                    DanmakuSwitch(write: write).frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 6).padding(.bottom, -14).transition(.opacity)
+                }
+                if !hidesText, !post.words.isEmpty {
+                    CaptionText(post: post, isOpen: readsAll, hit: $captionHit).id(post.id).padding(.horizontal, 6)
+                        .padding(.trailing, !hasStrip && (width - 460) / 2 <= CornerButtons.size.width + 24 ? CornerButtons.size.width + 4 : 0).transition(.opacity)
+                }
+                if post.isGallery, !docks, !isClean { PageBar(clock: model.pool.clock).padding(.horizontal, 16).allowsHitTesting(false) }
+                if writes {
+                    DanmakuBar { try await model.pool.sendDanmaku($0) } close: { withAnimation(.smooth(duration: 0.3)) { writes = false } }
+                        .transition(.blurReplace)
+                } else if isWide {
+                    dock(post, isOpen: docks, height: full - safe.top - 8 - Self.barBottom(safe))
+                        .matchedTransitionSource(id: "panel", in: glass)
+                        .transition(.blurReplace)
+                } else {
+                    GlassBar(post: post, model: model, isCompact: theater && !isLive, clean: clean, locksSpeed: locksSpeed, scrub: $scrub, burst: { hearts.pop(at: $0, size: 40) }) {
+                        // 横着没有地方放评论
+                        guard !theater || isLive else { return }
+                        opened(post)
+                        // 面板还没长出来，玻璃条就先淡掉
+                        if post.live == nil { sheetHeight = full * Self.panelFraction }
+                    }
+                    .frame(width: clean?.width(post)).frame(maxWidth: .infinity)
+                    .matchedTransitionSource(id: "panel", in: glass)
+                    .transition(.blurReplace)
+                }
+            }
+            .animation(.smooth(duration: 0.25), value: post.id)
+            .animation(.smooth(duration: 0.2), value: scrub == nil)
+                // 竖屏视频两边空着的时候，玻璃条收在画面里面
+                .frame(maxWidth: isWide ? docks ? Self.sideWidth : 340 : barWidth(media, in: box.width - strip), alignment: .leading)
+                .padding(.horizontal, 12)
+                // 系统栏在左边时，面板要让开它；胶囊矮，碰不到
+                .padding(.leading, docks ? safe.leading : 0)
+                .padding(.trailing, isWide ? 0 : strip)
+                .padding(.bottom, Self.barBottom(safe))
+                // 宽屏放左下角，中间留给视频自带的字幕
+                // 下限写 0，尺寸就只跟屏幕走。不然展开的面板比安全区高，整层会被它撑住，画面铺不到屏幕底
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity, alignment: isWide ? .bottomLeading : .bottom)
+                .opacity(sheetHeight > 40 || isSwiping ? 0 : 1)
+                .animation(.smooth(duration: 0.2), value: sheetHeight > 40 || isSwiping)
+                .opacity(hidesBar ? 0 : 1)
+                .animation(.smooth(duration: 0.35), value: hidesBar)
+        }
+    }
+
+    /// 图集进度和倍速小胶囊
+    @ViewBuilder private func stageBadges(_ l: Layout) -> some View {
+        let safe = l.safe, fold = l.fold, theater = l.theater, hidesBar = l.hidesBar
+        let side = l.side, docks = l.docks, below = l.below
+        if fold != nil || below > 40 || docks, model.current?.isGallery == true {
+            PageBar(clock: model.pool.clock).frame(maxWidth: 240).padding(.horizontal, 24)
+                .padding(.leading, docks ? Self.sideWidth + 12 + safe.leading : 0)
+                .padding(.trailing, fold == nil ? safe.trailing : side)
+                // 当书拿时底下还有进度条，让到它上面
+                .padding(.bottom, below > 40 ? below + 12 : docks ? Self.barBottom(safe) : Self.barBottom(safe) + 56)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                .allowsHitTesting(false)
+                .transition(.opacity)
+        }
+        // 横屏控制条隐藏时，长按倍速只剩一颗小胶囊
+        if theater, hidesBar, let b = model.pool.boost {
+            SpeedLabel(speed: b, locks: false).padding(.horizontal, 14).frame(height: 36).glassEffect(.clear, in: .capsule)
+                .padding(.top, safe.top + 10)
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
+        }
+        // 玻璃条被面板盖住的时候，倍速提示浮在画面上
+        if let b = model.pool.boost, below > 40 || docks {
+            SpeedLabel(speed: b, locks: locksSpeed).padding(.horizontal, 18).frame(height: 44).glassEffect(.clear, in: .capsule)
+                .padding(.top, safe.top + 12).padding(.trailing, safe.trailing)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .transition(.opacity)
+        }
+    }
+
+    /// 半折时另一半的面板和控制
+    @ViewBuilder private func foldLayer(_ l: Layout) -> some View {
+        let safe = l.safe, width = l.width, fold = l.fold
+        if let fold, let post = model.current {
+          deck(post, in: fold.second, trailing: fold.isTabletop ? 0 : safe.trailing, holdsControls: fold.isTabletop,
+               bottom: max(min(safe.bottom, 40) - 12, 12))
+              // 工具条开着时，点评论这边也是先收起它
+              .overlay { if showsTools { Color.clear.contentShape(.rect).onTapGesture { showsTools = false } } }
+          if !fold.isTabletop {
+              // 当书拿：进度和前后翻放左页底下，和右页的输入框在一条线上。作者和文案右页里有，这里不重复
+              controls(post).padding(.horizontal, 16)
+                  .padding(.bottom, Self.barBottom(safe))
+                  .frame(width: fold.first.width, height: fold.first.height, alignment: .bottom)
+                  .position(x: fold.first.midX, y: fold.first.midY)
+                  .transition(.opacity)
+          }
+      }
+    }
+
+    /// 顶部频道栏/搜索，或频道切换提示
+    @ViewBuilder private func topLayer(_ l: Layout) -> some View {
+        let safe = l.safe, width = l.width, theater = l.theater, showsChannels = l.showsChannels
+      if showsChannels {
+          HStack(alignment: .top, spacing: 10) {
+              ChannelBar(expanded: $channelMenuOpen, isSwiping: isSwiping)
+                  .background { if channelMenuOpen { channelMenuObserver } }
+                  .onDisappear { channelMenuOpen = false }
+              Spacer(minLength: 8)
+              Button { router.open(.search) } label: {
+                  Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
+                      .frame(width: 40, height: 40).contentShape(.circle)
+                      .glassEffect(.clear, in: .circle)
+              }
+              .buttonStyle(.plain)
+              .accessibilityLabel("搜索")
+          }
+          .padding(.horizontal, 14)
+          .padding(.top, safe.top + 2)
+          .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      } else if isMain, !theater {
+          StreamFlash(stream: router.stream, isSwiping: isSwiping)
+              .position(x: (width - safe.trailing + safe.leading) / 2, y: press.barY)
+      }
+    }
+
+    /// 右下角工具按钮和它上方的横屏按钮
+    @ViewBuilder private func cornerLayer(_ l: Layout) -> some View {
+        let safe = l.safe, full = l.full, width = l.width, fold = l.fold
+        if !hasStrip, !isClean, !theater {
+          // 胶囊旁边放得下就和它齐平，放不下就在它上面；桌面那样立着时在上半屏的画面角上
+          let isBeside = (width - 460) / 2 > CornerButtons.size.width + 24
+          let bottom = fold.map { $0.first.maxY - 20 } ?? full - Self.barBottom(safe) - (isBeside ? 0 : 62 + 12)
+          // 长按拖到的位置（记住的 + 正在拖的），收在屏幕里
+          let cx = min(max(width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2 + CGFloat(toolDX) + press.drag.width, 35), width - 35)
+          let cy = min(max(bottom - CornerButtons.size.height / 2 + CGFloat(toolDY) + press.drag.height, 70), full - 70)
+          CornerButtons(press: press, isOpen: isToolsUp, badge: router.allUnread,
+                        isShown: sheetHeight <= 40 && !writes && scrub == nil)
+              .position(x: cx, y: cy)
+          // 横屏按钮在工具条上方；工具条展开时隐藏
+          if isWideVideo, Orientation.shared.isSlab, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
+              theaterEntry.position(x: cx, y: cy - CornerButtons.size.height / 2 - 32)
+          }
+      }
+    }
+
+    /// 气泡工具条、侧栏横屏入口、全屏退出
+    @ViewBuilder private func toolsLayer(_ l: Layout) -> some View {
+        let safe = l.safe, full = l.full, width = l.width, theater = l.theater
+        let isWide = l.isWide, isPaused = l.isPaused, isLive = l.isLive
+        WatchTools(model: model, isMain: isMain, press: press, namesOnRight: press.center.x < width / 2,
+                 room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip,
+                 edgeShift: min(max(press.center.x, 122), max(width - 122, 122)) - press.center.x, isOpen: $showsTools) { up in
+          isToolsUp = up
+          // 从底下长上来的面板会盖住工具条；停在旁边的不碍事
+          if up, !isWide { showsPanel = false }
+      }
+      .position(x: press.center.x + (hasStrip ? CGFloat(toolDX) + press.drag.width : 0),
+                y: press.center.y + (hasStrip ? CGFloat(toolDY) + press.drag.height : 0))
+      // 单独进来看的横屏视频：右上角放全屏入口（主流那条在频道栏旁边）
+      if hasStrip, isWideVideo, Orientation.shared.isSlab, !theater, !isClean, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
+          theaterEntry
+              .padding(.trailing, 14).padding(.top, safe.top + 2)
+              .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+              .transition(.opacity)
+      }
+      // 全屏看时的退出，和底下那一条一起进出
+      if theater {
+          Button { Orientation.shared.turn(landscape: false) } label: {
+              Image(systemName: "chevron.down")
+                  .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
+                  .frame(width: 44, height: 44).contentShape(.circle)
+                  .glassEffect(.clear, in: .circle)
+          }
+          .buttonStyle(.plain).accessibilityLabel("退出全屏")
+          .opacity(!isClean && (isPaused || isLive || theaterControls) ? 1 : 0)
+          .animation(.smooth(duration: 0.35), value: !isClean && (isPaused || isLive || theaterControls))
+          .position(x: safe.leading + 12 + 22, y: safe.top + 12 + 22)
+      }
     }
 
     /// 菜单展开时才观察播放和互动变化。键盘、辅助功能也能触发这些操作。
