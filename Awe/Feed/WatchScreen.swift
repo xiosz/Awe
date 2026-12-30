@@ -108,8 +108,16 @@ struct WatchScreen: View {
             .coordinateSpace(.named("watch"))
             .onChange(of: theater) { _, on in isTheater = on; if !on { theaterControls = false; hideControls?.cancel() } }
             .onChange(of: press.drops) {
-                toolDX = Double(min(max(CGFloat(toolDX) + press.droppedDrag.width, -width + 70), width - 70))
-                toolDY = Double(min(max(CGFloat(toolDY) + press.droppedDrag.height, -full + 140), full - 140))
+                let dragX: CGFloat = CGFloat(toolDX) + press.droppedDrag.width
+                let lowX: CGFloat = -width + 70
+                let highX: CGFloat = width - 70
+                let clampedX: CGFloat = min(max(dragX, lowX), highX)
+                toolDX = Double(clampedX)
+                let dragY: CGFloat = CGFloat(toolDY) + press.droppedDrag.height
+                let lowY: CGFloat = -full + 140
+                let highY: CGFloat = full - 140
+                let clampedY: CGFloat = min(max(dragY, lowY), highY)
+                toolDY = Double(clampedY)
             }
             // 首页推荐左滑进作者主页（频道切换走顶部频道栏，不再靠横滑）
             .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
@@ -408,7 +416,7 @@ struct WatchScreen: View {
 
     /// 右下角工具按钮和它上方的横屏按钮
     @ViewBuilder private func cornerLayer(_ l: Layout) -> some View {
-        let safe = l.safe, full = l.full, width = l.width, fold = l.fold
+        let safe = l.safe, full = l.full, width = l.width, fold = l.fold, theater = l.theater
         if !hasStrip, !isClean, !theater {
           // 胶囊旁边放得下就和它齐平，放不下就在它上面；桌面那样立着时在上半屏的画面角上
           let isBeside = (width - 460) / 2 > CornerButtons.size.width + 24
