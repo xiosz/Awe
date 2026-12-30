@@ -133,7 +133,8 @@ final class FeedCell: UICollectionViewCell {
         let clear = (spans ? r.minY - 100 : r.minY) > 320 ? r.width : min(r.width, bounds.width - systemRight - r.minX)
         danmaku.frame = CGRect(x: r.minX, y: spans ? 0 : r.minY, width: clear, height: spans ? r.maxY : r.height)
         danmaku.edge = spans ? r.minY : nil
-        danmaku.topInset = (spans ? top : max(top - r.minY, 10)) + topGap
+        // 竖屏：搜索栏下方 10pt（topGap 已按这个算）；横屏：贴最上方
+        danmaku.topInset = bounds.width > bounds.height ? 10 : (spans ? top : max(top - r.minY, 10)) + topGap
         danmaku.fades = clear < r.width - 1
         // 面板打开后画面很窄，弹幕只会挡住它
         danmaku.alpha = r.width < 240 || isClean ? 0 : 1

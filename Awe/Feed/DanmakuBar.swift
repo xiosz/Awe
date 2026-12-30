@@ -161,7 +161,7 @@ struct DanmakuBar: View {
             }
             .foregroundStyle(.white)
             .frame(minHeight: 54)
-            .glassEffect(.regular, in: .rect(cornerRadius: 27))
+            .glassEffect(.clear, in: .rect(cornerRadius: 27))
             if showsEmoticons {
                 EmoticonGrid { draft.insert($0) } delete: { draft.deleteBackward() }
                     .transition(.move(edge: .bottom).combined(with: .opacity))

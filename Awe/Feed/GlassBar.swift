@@ -32,6 +32,7 @@ struct GlassBar: View {
     @State private var heart = CGRect.zero
     @State private var axis: Axis?
     @State private var width: CGFloat = 1
+    @State private var shares = false
 
     private var canScrub: Bool { post.live == nil && !post.isGallery }
     /// 正在横着拖，一张张翻图
@@ -50,10 +51,15 @@ struct GlassBar: View {
             } else if flips || (isCompact && canFlip) {
                 PageCount(clock: model.pool.clock, isLarge: true).frame(maxWidth: .infinity).transition(.blurReplace)
             } else if isCompact, !post.isGallery {
-                ScrubTime(clock: model.pool.clock, time: nil)
-                    .transition(.blurReplace)
+                HStack(spacing: 2) {
+                    if post.live == nil { actions(r) }
+                    Spacer(minLength: 0)
+                    if canScrub { PlayedTime(clock: model.pool.clock) }
+                }
+                .padding(.horizontal, 10)
+                .transition(.blurReplace)
             } else {
-                HStack(spacing: 11) {
+                HStack(spacing: 6) {
                     Button { router.open(.author(post.author)) } label: { Avatar(url: post.author.avatar, size: 36) }
                         .buttonStyle(.plain)
                         .accessibilityLabel("\(post.author.name)的主页")
@@ -63,9 +69,6 @@ struct GlassBar: View {
                     }
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    if canScrub { PlayedTime(clock: model.pool.clock).padding(.trailing, -6) }
-                    if canFlip { PageCount(clock: model.pool.clock).padding(.trailing, -6) }
-                    // 锁定的倍速要能点回正常，和能不能拖进度无关（短视频 canScrub=false 时也得有，否则锁了就回不去）
                     if model.pool.rate != 1 {
                         Button { model.pool.rate = 1 } label: {
                             Text(model.pool.rate.speed).font(.footnote.weight(.semibold)).monospacedDigit()
@@ -76,22 +79,11 @@ struct GlassBar: View {
                         .transition(.scale.combined(with: .opacity))
                         .accessibilityLabel("倍速 \(model.pool.rate.speed)").accessibilityHint("恢复正常速度")
                     }
-                    if post.live == nil {
-                        Button { if r.pokeLike(post, client: client, router: router) { burst(CGPoint(x: heart.midX, y: heart.minY - 14)) } } label: {
-                            Image(systemName: r.isLiked ? "heart.fill" : "heart")
-                                .font(.system(size: 22, weight: .medium))
-                                .foregroundStyle(r.isLiked ? Color.brand : .white)
-                                .contentTransition(.symbolEffect(.replace))
-                                .symbolEffect(.bounce, options: .speed(1.6), value: r.pokes)
-                                .frame(width: 48, height: 48)
-                                .contentShape(.circle)
-                        }
-                        .buttonStyle(.plain)
-                        .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("watch")) } action: { heart = $0 }
-                        .accessibilityLabel("赞")
-                        .accessibilityValue(r.likes.short)
-                        .accessibilityAddTraits(r.isLiked ? .isSelected : [])
-                    }
+                    // 点赞/收藏/分享在底部进度条右侧，数据写在图标下方
+                    if post.live == nil { actions(r) }
+                    // 进度时间固定宽度，贴在最右侧
+                    if canScrub { PlayedTime(clock: model.pool.clock) }
+                    if canFlip { PageCount(clock: model.pool.clock).frame(width: 56, alignment: .trailing) }
                 }
                 .id(post.id)
                 .transition(.blurReplace)
@@ -99,14 +91,14 @@ struct GlassBar: View {
         }
         .foregroundStyle(.white)
         .padding(.leading, clean == nil ? 9 : 0).padding(.trailing, clean == nil ? 4 : 0)
-        .frame(height: isCompact || clean != nil ? 44 : 54)
+        .frame(height: clean != nil ? 44 : isCompact ? 52 : 62)
         .background { if canScrub, clean?.isZoomed != true { BarFill(clock: model.pool.clock, scrub: scrub) } }
         .clipShape(.capsule)
         .contentShape(.capsule)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = max($0, 1) }
         .onTapGesture { if clean == nil { open() } }
         .highPriorityGesture(drag, isEnabled: clean?.isZoomed != true)
-        .glassEffect(hasGlass ? .regular : .identity, in: .capsule)
+        .glassEffect(hasGlass ? .clear : .identity, in: .capsule)
         .animation(.smooth(duration: 0.28), value: post.id)
         .animation(.smooth(duration: 0.2), value: scrub == nil)
         .animation(.smooth(duration: 0.2), value: flips)
@@ -115,6 +107,44 @@ struct GlassBar: View {
         .sensoryFeedback(.selection, trigger: scrub == nil)
         .accessibilityElement(children: .contain)
         .accessibilityAction(named: "打开详情", open)
+    }
+
+    /// 点赞/收藏/分享：图标在上、数据在下，固定在条的右侧
+    @ViewBuilder private func actions(_ r: Reaction) -> some View {
+        HStack(spacing: 0) {
+            Button { if r.pokeLike(post, client: client, router: router) { burst(CGPoint(x: heart.midX, y: heart.minY - 14)) } } label: {
+                data(r.isLiked ? "heart.fill" : "heart", r.likes.short, tint: r.isLiked ? .brand : .white, bounce: r.pokes)
+            }
+            .buttonStyle(.plain)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("watch")) } action: { heart = $0 }
+            .accessibilityLabel("赞").accessibilityValue(r.likes.short)
+            .accessibilityAddTraits(r.isLiked ? .isSelected : [])
+            Button { r.toggleCollect(post, client: client, router: router) } label: {
+                data(r.isCollected ? "star.fill" : "star", r.collects.short, tint: r.isCollected ? .yellow : .white)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("收藏").accessibilityValue(r.collects.short)
+            .accessibilityAddTraits(r.isCollected ? .isSelected : [])
+            Button { shares = true } label: { data("square.and.arrow.up", post.shares.short, tint: .white) }
+                .buttonStyle(.plain)
+                .accessibilityLabel("分享").accessibilityValue(post.shares.short)
+                .background(Color.clear.sheet(isPresented: $shares) { ShareSheet(post: post) })
+        }
+    }
+
+    private func data(_ symbol: String, _ count: String, tint: Color, bounce: Int = 0) -> some View {
+        VStack(spacing: 1) {
+            Image(systemName: symbol)
+                .font(.system(size: 20, weight: .medium))
+                .foregroundStyle(tint)
+                .contentTransition(.symbolEffect(.replace))
+                .symbolEffect(.bounce, options: .speed(1.6), value: bounce)
+                .frame(height: 24)
+            Text(count).font(.caption2.monospacedDigit()).foregroundStyle(.white.opacity(0.85))
+                .lineLimit(1).minimumScaleFactor(0.7).contentTransition(.numericText())
+        }
+        .frame(width: 40, height: 48)
+        .contentShape(.rect)
     }
 
     @ViewBuilder private func cleanKeys(_ clean: Clean) -> some View {
@@ -179,7 +209,7 @@ private struct CleanKey: ButtonStyle {
     }
 }
 
-/// 作者名字下面那行小字：3小时前 · 杭州。直播显示人数
+/// 作者名字下面那行小字：杭州 · 2026-12-31 02:30。直播显示人数
 struct PostMeta: View {
     let post: Post
     var declares = false
@@ -196,7 +226,8 @@ struct PostMeta: View {
 
     private var parts: [String] {
         if let live = post.live { return [live.viewers.isEmpty ? "直播中" : "\(live.viewers)人在看"] }
-        return [post.published?.relative, Places.known(post) ?? place, declares ? post.declaration : nil].compactMap { $0 }
+        // 属地在前，后面是具体日期
+        return [Places.known(post) ?? place, post.published?.exact, declares ? post.declaration : nil].compactMap { $0 }
     }
 }
 
@@ -224,7 +255,7 @@ private struct PlayedTime: View {
                 Text(min(clock.time, total).clock).fontWeight(.semibold)
                 Text("/" + total.clock).foregroundStyle(.white.opacity(0.6))
             }
-            .font(.footnote).monospacedDigit().lineLimit(1).fixedSize()
+            .font(.footnote).monospacedDigit().lineLimit(1).frame(width: 84, alignment: .trailing)
             .accessibilityElement(children: .ignore)
             .accessibilityLabel("已播 \(min(clock.time, total).clock)，共 \(total.clock)")
         }
@@ -242,6 +273,7 @@ private struct ScrubTime: View {
         }
         .font(time == nil ? .subheadline : .title3)
         .monospacedDigit()
+        .frame(width: 150)
         .frame(maxWidth: .infinity)
     }
 }

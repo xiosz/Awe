@@ -62,7 +62,7 @@ struct RadialWheel: View {
                 .frame(width: 58, height: 58)
                 .foregroundStyle(picked ? Color.black : .white)
                 .background(picked ? AnyShapeStyle(.white) : AnyShapeStyle(.clear), in: .circle)
-                .glassEffect(.regular, in: .circle)
+                .glassEffect(.clear, in: .circle)
             Text(p.title).font(.caption2.weight(.medium)).foregroundStyle(.white)
                 .shadow(color: .black.opacity(0.5), radius: 2)
         }
@@ -92,7 +92,7 @@ struct QualityPicker: View {
                                 .foregroundStyle(on ? Color.black : .white)
                                 .padding(.horizontal, 15).frame(height: 42)
                                 .background(on ? AnyShapeStyle(.white) : AnyShapeStyle(.clear), in: .capsule)
-                                .glassEffect(.regular, in: .capsule)
+                                .glassEffect(.clear, in: .capsule)
                         }
                         .buttonStyle(.plain)
                     }

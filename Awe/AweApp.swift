@@ -182,6 +182,8 @@ struct RootView: View {
         }
         .onAppear { AweClient.logLaunch("root") }
         .task {
+            // 打开自动清理缓存和非登录 Cookie（不动登录态）
+            await AweClient.cleanOnLaunch()
             // 先让视频出来
             try? await Task.sleep(for: .seconds(4))
             await Updater.shared.peek()

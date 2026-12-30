@@ -141,7 +141,7 @@ struct PostPanel: View {
         ScrollViewReader { scroll in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 0) {
-                    PostHeader(post: post, model: feed, strip: strip, openAuthor: openAuthor) { close(); router.open(.settings) }
+                    PostHeader(post: post, model: feed, strip: strip, openAuthor: openAuthor)
                         .padding(.horizontal, 20).padding(.bottom, 14)
                         .id("post-header")
                     ForEach(model.items) { c in
@@ -258,7 +258,7 @@ struct PostPanel: View {
                     .padding(.top, 2)
                 }
                 HStack(spacing: 12) {
-                    Text([c.date.relative, c.place].compactMap { $0 }.joined(separator: " · "))
+                    Text([c.place, c.date.exact].compactMap { $0 }.joined(separator: " · "))
                     Text("回复").fontWeight(.medium)
                 }
                 .font(.caption).foregroundStyle(.secondary)
@@ -352,10 +352,8 @@ private struct PostHeader: View {
     let model: FeedModel
     var strip: CGFloat = 0
     let openAuthor: (Author) -> Void
-    let openSettings: () -> Void
     @Environment(AweClient.self) private var client
     @Environment(Router.self) private var router
-    @State private var shares = false
 
     var body: some View {
         let r = Reactions.of(post)
@@ -384,77 +382,10 @@ private struct PostHeader: View {
             }
             .padding(.trailing, strip > 40 ? strip - 20 : 0)
             if !post.caption.isEmpty { PanelCaption(text: post.caption).id(post.id).padding(.trailing, strip > 40 ? strip - 20 : 0) }
-            HStack(spacing: 0) {
-                action(r.isLiked ? "heart.fill" : "heart", r.likes.short, "赞", tint: r.isLiked ? .brand : nil, bounce: r.pokes) { r.pokeLike(post, client: client, router: router) }
-                action(r.isCollected ? "star.fill" : "star", r.collects.short, "收藏", tint: r.isCollected ? .yellow : nil) { r.toggleCollect(post, client: client, router: router) }
-                Button { shares = true } label: { label("square.and.arrow.up", post.shares.short, nil) }.buttonStyle(.plain).accessibilityLabel("分享")
-                    .background(Color.clear.sheet(isPresented: $shares) { ShareSheet(post: post) })
-                MoreMenu(post: post, model: model, openSettings: openSettings) { label("ellipsis", nil, nil) }
-            }
-            .padding(.horizontal, -4)
             Text(r.comments > 0 ? "\(r.comments.short) 条评论" : "评论").font(.headline).padding(.top, 4)
         }
     }
 
-    private func action(_ symbol: String, _ text: String, _ name: String, tint: Color?, bounce: Int = 0, _ run: @escaping () -> Void) -> some View {
-        Button(action: run) { label(symbol, text, tint, bounce) }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.impact(weight: .light), trigger: tint != nil)
-            .accessibilityLabel(name)
-            .accessibilityValue(text)
-            .accessibilityAddTraits(tint != nil ? .isSelected : [])
-    }
-
-    private func label(_ symbol: String, _ text: String?, _ tint: Color?, _ bounce: Int = 0) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .font(.system(size: 19, weight: .medium))
-                .foregroundStyle(tint ?? .primary)
-                .contentTransition(.symbolEffect(.replace))
-                .symbolEffect(.bounce, value: tint != nil)
-                .symbolEffect(.bounce, options: .speed(1.6), value: bounce)
-                .frame(height: 24)
-            if let text { Text(text).font(.subheadline.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.75).foregroundStyle(.secondary).contentTransition(.numericText()) }
-        }
-        .padding(.horizontal, 4)
-        .frame(maxWidth: text == nil ? 40 : .infinity, minHeight: 44, alignment: text == nil ? .trailing : .leading)
-        .contentShape(.rect)
-    }
-}
-
-/// 清晰度、倍速、保存、不感兴趣：系统菜单
-private struct MoreMenu<Label: View>: View {
-    let post: Post
-    let model: FeedModel
-    let openSettings: () -> Void
-    @ViewBuilder var label: Label
-    @Environment(AweClient.self) private var client
-    @Environment(Router.self) private var router
-
-    var body: some View {
-        let clock = model.pool.clock, tools = PostTools(post: post, model: model, client: client, router: router)
-        Menu {
-            if !post.isGallery {
-                Section {
-                    if !post.qualities.isEmpty {
-                        Picker(selection: Binding(get: { clock.pendingQuality ?? clock.quality }, set: { model.pool.setQuality($0) })) {
-                            ForEach([.auto] + post.qualities, id: \.self) { Text($0.title).tag($0) }
-                        } label: { SwiftUI.Label("清晰度", systemImage: "sparkles.tv") }
-                            .pickerStyle(.menu)
-                    }
-                    Picker(selection: Binding(get: { model.pool.rate }, set: { model.pool.rate = $0 })) {
-                        ForEach(tools.rates, id: \.self) { Text($0 == 1 ? "正常" : $0.speed).tag($0) }
-                    } label: { SwiftUI.Label("倍速", systemImage: "gauge.with.dots.needle.67percent") }
-                        .pickerStyle(.menu)
-                }
-            }
-            Button("保存到相册", systemImage: "square.and.arrow.down", action: tools.save)
-            Button("不感兴趣", systemImage: "hand.thumbsdown", action: tools.dislike)
-            Section { Button("设置", systemImage: "gearshape", action: openSettings) }
-        } label: { label }
-            .buttonStyle(.plain)
-            .accessibilityLabel("更多")
-    }
 }
 
 extension Comment.Picture: @retroactive Identifiable { public var id: URL? { full ?? thumb } }
@@ -505,6 +436,12 @@ struct PictureViewer: View {
 }
 
 extension Date {
+    /// 具体日期：今年写「12-31 02:30」，往年带年份
+    var exact: String {
+        let c = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute], from: self)
+        let day = String(format: "%02d-%02d %02d:%02d", c.month ?? 1, c.day ?? 1, c.hour ?? 0, c.minute ?? 0)
+        return c.year == Calendar.current.component(.year, from: .now) ? day : "\(c.year ?? 0)-\(day)"
+    }
     /// 刚刚 / 5分钟前 / 3小时前 / 2天前 / 08-14 / 2024-08-14
     var relative: String {
         let s = Date.now.timeIntervalSince(self)
