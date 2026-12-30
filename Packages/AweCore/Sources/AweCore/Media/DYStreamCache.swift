@@ -41,7 +41,8 @@ enum DYVideoQuality: String, CaseIterable, Identifiable {
     var target: Int? { self == .auto ? nil : Int(rawValue) }
 
     static func stored(cellular: Bool) -> DYVideoQuality {
-        UserDefaults.standard.string(forKey: cellular ? cellularKey : wifiKey).flatMap(DYVideoQuality.init(rawValue:)) ?? .auto
+        // Wi-Fi 默认 1080p，蜂窝默认自动；用户在设置里改过就按改的来
+        UserDefaults.standard.string(forKey: cellular ? cellularKey : wifiKey).flatMap(DYVideoQuality.init(rawValue:)) ?? (cellular ? .auto : .p1080)
     }
     static var current: DYVideoQuality { stored(cellular: DYNetPath.shared.cellular) }
 
