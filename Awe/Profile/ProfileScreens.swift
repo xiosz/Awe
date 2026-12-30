@@ -109,6 +109,14 @@ struct AuthorScreen: View {
             }
         }
         .contentMargins(.bottom, live == nil ? 0 : 76, for: .scrollContent)
+        // 左边缘右滑返回
+        .overlay(alignment: .leading) {
+            Color.clear.frame(width: 24).contentShape(.rect)
+                .gesture(DragGesture(minimumDistance: 20).onEnded { g in
+                    if g.translation.width > 70, abs(g.translation.height) < 60 { router.back() }
+                })
+                .accessibilityHidden(true)
+        }
         .watchedJump(resume, bottom: live == nil ? 12 : 76)
         .overlay(alignment: .bottom) {
             if let live {

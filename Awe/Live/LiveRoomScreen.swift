@@ -17,6 +17,7 @@ struct LiveRoomScreen: View {
     @State private var isTurning = false
     @State private var writes = false
     @State private var isLoading = false
+    @State private var page = UUID()
 
     init(room: LiveRoom) {
         let all = LiveLineup.rooms
@@ -58,6 +59,9 @@ struct LiveRoomScreen: View {
         .toolbarVisibility(.hidden, for: .navigationBar)
         .navigationBarBackButtonHidden()
         .statusBarHidden()
+        // 直播间横屏模式：放开方向，转手机或点横屏按钮都行
+        .onAppear { Orientation.shared.allowLandscape(true, for: page) }
+        .onDisappear { Orientation.shared.allowLandscape(false, for: page) }
         .task(id: current) { await more() }
     }
 
@@ -100,6 +104,7 @@ private struct LivePage: View {
     @State private var hearts = Hearts()
     @State private var lastLike = Date.distantPast
     @State private var heartButton = CGRect.zero
+    @State private var showsGifts = false
 
     /// 画面和各块内容放哪儿
     private struct Plan {
@@ -117,7 +122,7 @@ private struct LivePage: View {
     private var plan: Plan {
         let aspect = player.size.map { $0.width / max($0.height, 1) } ?? (room.isPortrait ? 9.0 / 16 : 16.0 / 9)
         let stage = fold?.first ?? CGRect(origin: .zero, size: box)
-        let size = FeedCell.mediaSize(aspect: aspect, in: stage.size)
+        let size = FeedCell.mediaSize(aspect: aspect, in: stage.size, cropping: false)
         var media = CGRect(x: stage.midX - size.width / 2, y: stage.midY - size.height / 2, width: size.width, height: size.height)
         // 状态栏收起来以后，内屏四边都能用；外屏右上角有摄像头孔，只有顶上那行要让。横着拿的普通 iPhone 两边照让
         let isRoomy = min(box.width, box.height) > 600, isUpright = box.height > box.width
@@ -153,7 +158,7 @@ private struct LivePage: View {
         }
         let isWide = box.width > box.height
         let y = max(box.height * (isWide ? 0.5 : 0.58), bar.maxY + 12)
-        return Plan(media: media, top: bar, talk: talk(x: left, y: y, width: isWide ? 320 : box.width - left - right), splitsActions: isWide, edge: box.width - right)
+        return Plan(media: media, top: bar, talk: talk(x: left, y: y, width: isWide ? 320 : min(box.width - left - right, box.width * 0.74)), splitsActions: isWide, edge: box.width - right)
     }
 
     var body: some View {
@@ -168,6 +173,14 @@ private struct LivePage: View {
             .gesture(taps)
             .gesture(PokeGesture(space: .named("live")) { like(at: $0) })
             HeartLayer(hearts: hearts)
+            // 飞行弹幕自动避让画面：优先飞在画面外的空带里，没有空带才压顶部
+            if flies, !isClear {
+                let band = danmakuBand(p)
+                FlyingChat(chat: chat, topInset: 8, right: 0)
+                    .frame(width: band.width, height: band.height)
+                    .position(x: band.midX, y: band.midY)
+                    .allowsHitTesting(false)
+            }
             if !isClear {
                 Group {
                     header.frame(width: p.top.width, height: p.top.height).offset(x: p.top.minX, y: p.top.minY)
@@ -194,6 +207,7 @@ private struct LivePage: View {
             isFollowed = await client.isFollowing(room.owner)
         }
         .onDisappear { player.close(); chat.close() }
+        .sheet(isPresented: $showsGifts) { GiftPanel(chat: chat) }
         .onChange(of: client.generation) { if isCurrent { chat.reload() } }
         // 打开多任务切换器时先停住，回来接着放最新的画面；退到后台就断开，回来重新连
         .onChange(of: phase) { old, new in
@@ -217,6 +231,19 @@ private struct LivePage: View {
         })
     }
 
+    /// 画面外最大的一块空带（上/下/左/右），弹幕飞那里；都没有就用画面顶部一条
+    private func danmakuBand(_ p: Plan) -> CGRect {
+        let m = p.media
+        let bands = [
+            CGRect(x: 0, y: 0, width: box.width, height: m.minY),
+            CGRect(x: 0, y: m.maxY, width: box.width, height: box.height - m.maxY),
+            CGRect(x: 0, y: 0, width: m.minX, height: box.height),
+            CGRect(x: m.maxX, y: 0, width: box.width - m.maxX, height: box.height),
+        ]
+        if let best = bands.max(by: { $0.width * $0.height < $1.width * $1.height }), min(best.width, best.height) > 70 { return best }
+        return CGRect(x: m.minX, y: m.minY, width: m.width, height: min(120, m.height))
+    }
+
     private func connect() async {
         chat.open(room)
         await player.open(room)
@@ -235,7 +262,6 @@ private struct LivePage: View {
                     Button("重试") { Task { await player.open(room) } }.buttonStyle(.glass)
                 }
             } else if player.isWaiting { ProgressView().controlSize(.large) }
-            if flies, !isClear { FlyingChat(chat: chat, topInset: 64, right: 0) }
         }
     }
 
@@ -258,7 +284,7 @@ private struct LivePage: View {
             Button("关闭", systemImage: "xmark") { router.back() }
                 .labelStyle(.iconOnly).font(.system(size: 15, weight: .semibold)).buttonStyle(.plain)
                 .frame(width: 44, height: 44).contentShape(.circle)
-                .glassEffect(.regular, in: .circle)
+                .glassEffect(.clear, in: .circle)
         }
         .foregroundStyle(.white)
         .holdsTaps()
@@ -292,12 +318,12 @@ private struct LivePage: View {
         }
         .padding(.leading, 4).padding(.trailing, isFollowed == true ? 16 : 6)
         .frame(height: 44)
-        .glassEffect(.regular, in: .capsule)
+        .glassEffect(.clear, in: .capsule)
     }
 
     @ViewBuilder private func audience(_ faces: Int) -> some View {
         let viewers = chat.viewers.prefix(faces)
-        let count = chat.online.map(\.short) ?? room.viewers
+        let count = chat.online.map { $0.formatted(.number.grouping(.automatic)) } ?? room.viewers
         if !count.isEmpty {
             HStack(spacing: 7) {
                 if !viewers.isEmpty {
@@ -310,7 +336,7 @@ private struct LivePage: View {
             }
             .padding(.leading, viewers.isEmpty ? 14 : 8).padding(.trailing, 14)
             .frame(height: 44)
-            .glassEffect(.regular, in: .capsule)
+            .glassEffect(.clear, in: .capsule)
             .fixedSize()
             .animation(.smooth(duration: 0.3), value: chat.viewers)
             .animation(.smooth(duration: 0.3), value: count)
@@ -328,6 +354,7 @@ private struct LivePage: View {
                     // 竖屏时右边留一条，不把人全盖住
                     .padding(.trailing, p.talk.width > 330 && fold == nil && p.media.maxY > p.talk.minY ? p.talk.width * 0.18 : 0)
             }
+            GiftStrip(chat: chat) { showsGifts = true }
             Group { if writes, isCurrent {
                 DanmakuBar(placeholder: "说点什么") { try await chat.send($0) } close: { withAnimation(.smooth(duration: 0.3)) { writes = false } }
                     .transition(.blurReplace)
@@ -344,7 +371,7 @@ private struct LivePage: View {
                         .frame(maxWidth: .infinity).frame(height: 44).contentShape(.capsule)
                     }
                     .buttonStyle(.plain)
-                    .glassEffect(.regular, in: .capsule)
+                    .glassEffect(.clear, in: .capsule)
                     if !p.splitsActions { actions }
                 }
                 .transition(.blurReplace)
@@ -360,6 +387,13 @@ private struct LivePage: View {
                 .foregroundStyle(.brand)
                 .onGeometryChange(for: CGRect.self) { $0.frame(in: .named("live")) } action: { heartButton = $0 }
                 .modifier(Round())
+            Button("送礼", systemImage: "gift.fill") { showsGifts = true }
+                .foregroundStyle(.pink)
+                .modifier(Round())
+            Button("横屏", systemImage: "arrow.up.left.and.arrow.down.right") {
+                Orientation.shared.turn(landscape: box.width <= box.height)
+            }
+            .modifier(Round())
             ShareLink(item: room.webURL, subject: Text(room.owner.name), message: Text(room.title)) { Label("分享", systemImage: "arrowshape.turn.up.right.fill") }
                 .modifier(Round())
             Menu("更多", systemImage: "ellipsis") {
@@ -376,7 +410,7 @@ private struct LivePage: View {
         func body(content: Content) -> some View {
             content.labelStyle(.iconOnly).font(.system(size: 18, weight: .medium)).buttonStyle(.plain).menuStyle(.button)
                 .frame(width: 44, height: 44).contentShape(.circle)
-                .glassEffect(.regular, in: .circle)
+                .glassEffect(.clear, in: .circle)
         }
     }
 
@@ -413,7 +447,7 @@ private extension View {
 
 private struct LiveCanvas: UIViewRepresentable {
     let layer: CALayer
-    func makeUIView(context: Context) -> Host { let v = Host(); v.hosted = layer; (layer as? AVSampleBufferDisplayLayer)?.videoGravity = .resizeAspectFill; v.layer.addSublayer(layer); v.isUserInteractionEnabled = false; return v }
+    func makeUIView(context: Context) -> Host { let v = Host(); v.hosted = layer; (layer as? AVSampleBufferDisplayLayer)?.videoGravity = .resizeAspect; v.layer.addSublayer(layer); v.isUserInteractionEnabled = false; return v }
     func updateUIView(_ v: Host, context: Context) {}
 
     final class Host: UIView {

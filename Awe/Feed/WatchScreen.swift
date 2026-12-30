@@ -35,6 +35,13 @@ struct WatchScreen: View {
     @State private var isToolsUp = false
     @State private var channelMenuOpen = false
     @State private var press = ToolPress()
+    /// 工具栏被长按拖到的位置，记住下次还在那儿
+    @AppStorage("tools.offset.x") private var toolDX = 0.0
+    @AppStorage("tools.offset.y") private var toolDY = 0.0
+    /// 横屏时控制条正显示着；单击切换，3 秒自动隐藏
+    @State private var theaterControls = false
+    @State private var isTheater = false
+    @State private var hideControls: Task<Void, Never>?
     /// 系统把工具栏放在侧边（Duo 外屏、内屏横着）。没有侧栏时按钮放右下角
     @State private var hasStrip = Self.windowHasStrip
     private static var windowHasStrip: Bool {
@@ -72,7 +79,7 @@ struct WatchScreen: View {
             let isWide = !theater && (geo.size.width >= 744 || (geo.size.width >= 640 && geo.size.width > geo.size.height))
             // 全屏看的时候底下那一条只在暂停、倍速、拖进度时出来，接着放就收走
             let isPaused = model.pool.clock.isPaused, isLive = model.current?.live != nil
-            let hidesBar = theater && !isClean && !isLive && !isPaused && scrub == nil && model.pool.boost == nil
+            let hidesBar = theater && !isClean && !isLive && !isPaused && !theaterControls && scrub == nil && model.pool.boost == nil
             // 已经横着就一直放开，翻到竖屏视频也不会突然转回去
             let turns = isFront && !router.showsLogin && (theater || isWideVideo && !showsPanel && !writes)
             // 只有右边多出来的才是 Duo 的竖排系统栏，画面要让开；直板机横过来两边一样宽，画面照整块屏居中
@@ -96,11 +103,11 @@ struct WatchScreen: View {
                               systemRight: fold == nil || side == 0 ? rail : 0, obstruction: fold == nil ? 0 : below,
                               dock: docks ? safe.leading + 12 + Self.sideWidth + 12 : 0, closesOnTap: showsTools || fold == nil && showsPanel,
                               isScrollEnabled: isWide || fold != nil || !showsPanel,
-                              onDoubleTap: like, onTap: tapped,
+                              onDoubleTap: doubleTapped, onTap: tapped,
                               onSpread: { withAnimation(Self.shrink) { isClean = true; showsTools = false; readsAll = false } },
                               onZoom: { on in withAnimation(Self.shrink) { isZoomed = on } },
                               onExitClean: { withAnimation(Self.shrink) { isClean = false; isZoomed = false } },
-                              topGap: showsChannels ? 50 : 0)
+                              topGap: showsChannels ? 48 : 0)
                 }
                 if !model.posts.isEmpty {
                     HeartLayer(hearts: hearts)
@@ -170,9 +177,16 @@ struct WatchScreen: View {
                         .allowsHitTesting(false)
                         .transition(.opacity)
                 }
+                // 横屏控制条隐藏时，长按倍速只剩一颗小胶囊
+                if theater, hidesBar, let b = model.pool.boost {
+                    SpeedLabel(speed: b, locks: false).padding(.horizontal, 14).frame(height: 36).glassEffect(.clear, in: .capsule)
+                        .padding(.top, safe.top + 10)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+                        .transition(.opacity)
+                }
                 // 玻璃条被面板盖住的时候，倍速提示浮在画面上
                 if let b = model.pool.boost, below > 40 || docks {
-                    SpeedLabel(speed: b, locks: locksSpeed).padding(.horizontal, 18).frame(height: 44).glassEffect(.regular, in: .capsule)
+                    SpeedLabel(speed: b, locks: locksSpeed).padding(.horizontal, 18).frame(height: 44).glassEffect(.clear, in: .capsule)
                         .padding(.top, safe.top + 12).padding(.trailing, safe.trailing)
                         .frame(maxHeight: .infinity, alignment: .top)
                         .transition(.opacity)
@@ -222,11 +236,10 @@ struct WatchScreen: View {
                           .background { if channelMenuOpen { channelMenuObserver } }
                           .onDisappear { channelMenuOpen = false }
                       Spacer(minLength: 8)
-                      if isWideVideo, Orientation.shared.isSlab { theaterEntry }
                       Button { router.open(.search) } label: {
                           Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .semibold)).foregroundStyle(.white)
                               .frame(width: 40, height: 40).contentShape(.circle)
-                              .glassEffect(.regular.tint(.black.opacity(0.07)), in: .circle)
+                              .glassEffect(.clear, in: .circle)
                       }
                       .buttonStyle(.plain)
                       .accessibilityLabel("搜索")
@@ -241,20 +254,29 @@ struct WatchScreen: View {
               if !hasStrip, !isClean, !theater {
                   // 胶囊旁边放得下就和它齐平，放不下就在它上面；桌面那样立着时在上半屏的画面角上
                   let isBeside = (width - 460) / 2 > CornerButtons.size.width + 24
-                  let bottom = fold.map { $0.first.maxY - 20 } ?? full - Self.barBottom(safe) - (isBeside ? 0 : 54 + 12)
-                  CornerButtons(press: press, isOpen: isToolsUp, title: isMain ? "消息" : "返回", symbol: isMain ? "bubble" : "chevron.backward",
-                                badge: isMain ? router.allUnread : 0, isShown: sheetHeight <= 40 && !writes && scrub == nil) { isMain ? router.open(.messages) : router.back() }
-                      .position(x: width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2, y: bottom - CornerButtons.size.height / 2)
+                  let bottom = fold.map { $0.first.maxY - 20 } ?? full - Self.barBottom(safe) - (isBeside ? 0 : 62 + 12)
+                  // 长按拖到的位置（记住的 + 正在拖的），收在屏幕里
+                  let cx = min(max(width - (isBeside ? 20 : 12) - CornerButtons.size.width / 2 + CGFloat(toolDX) + press.drag.width, 35), width - 35)
+                  let cy = min(max(bottom - CornerButtons.size.height / 2 + CGFloat(toolDY) + press.drag.height, 70), full - 70)
+                  CornerButtons(press: press, isOpen: isToolsUp, badge: router.allUnread,
+                                isShown: sheetHeight <= 40 && !writes && scrub == nil)
+                      .position(x: cx, y: cy)
+                  // 横屏按钮在工具条上方；工具条展开时隐藏
+                  if isWideVideo, Orientation.shared.isSlab, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
+                      theaterEntry.position(x: cx, y: cy - CornerButtons.size.height / 2 - 32)
+                  }
               }
               WatchTools(model: model, isMain: isMain, press: press, namesOnRight: press.center.x < width / 2,
-                         room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip, isOpen: $showsTools) { up in
+                         room: hasStrip ? full - press.center.y - (isWide ? 0 : Self.barBottom(safe) + 54 - 10) : press.center.y, opensUp: !hasStrip,
+                         edgeShift: min(max(press.center.x, 122), max(width - 122, 122)) - press.center.x, isOpen: $showsTools) { up in
                   isToolsUp = up
                   // 从底下长上来的面板会盖住工具条；停在旁边的不碍事
                   if up, !isWide { showsPanel = false }
               }
-              .position(press.center)
+              .position(x: press.center.x + (hasStrip ? CGFloat(toolDX) + press.drag.width : 0),
+                        y: press.center.y + (hasStrip ? CGFloat(toolDY) + press.drag.height : 0))
               // 单独进来看的横屏视频：右上角放全屏入口（主流那条在频道栏旁边）
-              if !isMain, isWideVideo, Orientation.shared.isSlab, !theater, !isClean, !showsPanel, !writes, sheetHeight <= 40 {
+              if hasStrip, isWideVideo, Orientation.shared.isSlab, !theater, !isClean, !isToolsUp, !showsPanel, !writes, sheetHeight <= 40 {
                   theaterEntry
                       .padding(.trailing, 14).padding(.top, safe.top + 2)
                       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -266,11 +288,11 @@ struct WatchScreen: View {
                       Image(systemName: "chevron.down")
                           .font(.system(size: 18, weight: .semibold)).foregroundStyle(.white)
                           .frame(width: 44, height: 44).contentShape(.circle)
-                          .glassEffect(.regular.tint(.black.opacity(0.12)), in: .circle)
+                          .glassEffect(.clear, in: .circle)
                   }
                   .buttonStyle(.plain).accessibilityLabel("退出全屏")
-                  .opacity(!isClean && (isPaused || isLive) ? 1 : 0)
-                  .animation(.smooth(duration: 0.35), value: !isClean && (isPaused || isLive))
+                  .opacity(!isClean && (isPaused || isLive || theaterControls) ? 1 : 0)
+                  .animation(.smooth(duration: 0.35), value: !isClean && (isPaused || isLive || theaterControls))
                   .position(x: safe.leading + 12 + 22, y: safe.top + 12 + 22)
               }
             }
@@ -279,6 +301,18 @@ struct WatchScreen: View {
             .onChange(of: turns) { _, on in Orientation.shared.allowLandscape(on, for: page) }
             .onChange(of: fold != nil) { _, on in if on { isClean = false } }
             .coordinateSpace(.named("watch"))
+            .onChange(of: theater) { _, on in isTheater = on; if !on { theaterControls = false; hideControls?.cancel() } }
+            .onChange(of: press.drops) {
+                toolDX = Double(min(max(CGFloat(toolDX) + press.droppedDrag.width, -width + 70), width - 70))
+                toolDY = Double(min(max(CGFloat(toolDY) + press.droppedDrag.height, -full + 140), full - 140))
+            }
+            // 首页推荐左滑进作者主页（频道切换走顶部频道栏，不再靠横滑）
+            .simultaneousGesture(DragGesture(minimumDistance: 30).onEnded { g in
+                guard isMain, router.stream == .recommended, !theater, !showsPanel, !writes, !isClean, !showsTools,
+                      g.translation.width < -70, abs(g.translation.height) < 50, g.startLocation.y < full - 150,
+                      let post = model.current, post.live == nil else { return }
+                router.open(.author(post.author))
+            })
             .ignoresSafeArea()
             // 图文笔记：宽屏上一打开正文和评论就在旁边
             .onAppear { if model.opensDetail, isWide, fold == nil { showsPanel = true }; Orientation.shared.allowLandscape(turns, for: page) }
@@ -317,9 +351,7 @@ struct WatchScreen: View {
         .toolbar {
             // 侧边最多两颗：私信有未读，一直看得见；别的都在工具里
             if hasStrip, !isClean {
-                if isMain {
-                    ToolbarItem(placement: .topBarTrailing) { Button("消息", systemImage: "bubble") { router.open(.messages) }.badge(router.allUnread) }
-                } else {
+                if !isMain {
                     ToolbarItem(placement: .topBarLeading) { Button("返回", systemImage: "chevron.backward", action: router.back) }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
@@ -394,7 +426,7 @@ struct WatchScreen: View {
             .scrollTargetBehavior(.paging)
             .scrollPosition(id: Binding(get: { router.stream }, set: { if let s = $0, isFront { router.stream = s } }))
             .scrollIndicators(.hidden)
-            .scrollDisabled(showsPanel || writes || showsTools || isClean || isLocked)
+            .scrollDisabled(showsPanel || writes || showsTools || isClean || isLocked || router.stream == .recommended)
             .onScrollPhaseChange { old, phase, at in
                 isSwiping = phase == .interacting || phase == .decelerating
                 // 已经在最前面了还往右拉：回首页
@@ -428,9 +460,9 @@ struct WatchScreen: View {
                     .transition(.opacity)
             }
         }
-        .frame(width: width, height: isOpen ? height : isClean ? 44 : 54, alignment: .topLeading)
+        .frame(width: width, height: isOpen ? height : isClean ? 44 : 62, alignment: .topLeading)
         .clipShape(shape)
-        .glassEffect(.regular.tint(.black.opacity(isOpen ? 0.28 : 0)), in: shape)
+        .glassEffect(isOpen ? .regular : .clear, in: shape)
     }
 
     /// 半折时的另一半：上面一条进度和前后翻，下面是作品详情和评论。直接写在底色上，不再套卡片
@@ -464,7 +496,7 @@ struct WatchScreen: View {
         Button(name, systemImage: symbol) { model.onStep?(by) }
             .labelStyle(.iconOnly).font(.system(size: 16, weight: .semibold)).buttonStyle(.plain)
             .frame(width: 44, height: 44).contentShape(.circle)
-            .glassEffect(.regular, in: .circle)
+            .glassEffect(.clear, in: .circle)
     }
 
     /// 画面差不多和屏幕一样宽时，左右边跟画面对齐；画面窄就收在它里面
@@ -543,6 +575,18 @@ struct WatchScreen: View {
 
     private func tapped(_ post: Post, at point: CGPoint) -> Bool {
         if showsTools { showsTools = false; return true }
+        // 横屏单击只切换控制条，3 秒自动隐藏，不暂停
+        if isTheater {
+            withAnimation(.smooth(duration: 0.3)) { theaterControls.toggle() }
+            hideControls?.cancel()
+            if theaterControls {
+                hideControls = Task {
+                    try? await Task.sleep(for: .seconds(3))
+                    if !Task.isCancelled { withAnimation(.smooth(duration: 0.35)) { theaterControls = false } }
+                }
+            }
+            return true
+        }
         if isClean { return false }
         if writes { withAnimation(.smooth(duration: 0.3)) { writes = false }; return true }
         if showsPanel { withAnimation(.smooth(duration: 0.4)) { showsPanel = false }; return true }
@@ -551,12 +595,12 @@ struct WatchScreen: View {
         return false
     }
 
-    private func like(_ post: Post, at point: CGPoint) {
-        guard post.live == nil else { return }
-        guard client.session == .signedIn else { router.showsLogin = true; return }
-        hearts.pop(at: point)
-        Hearts.buzz()
-        Reactions.of(post).setLike(true, post, client: client, router: router)
+    /// 双击：竖屏开评论区，横屏暂停/继续
+    private func doubleTapped(_ post: Post, at point: CGPoint) {
+        if isTheater { model.pool.togglePause(); return }
+        if showsTools { showsTools = false }
+        opened(post)
+        if post.live == nil { sheetHeight = 0 }
     }
 
     /// 「全屏观看」：频道栏旁边和单独看时共用
@@ -564,7 +608,7 @@ struct WatchScreen: View {
         Button { showsTools = false; Orientation.shared.turn(landscape: true) } label: {
             Image(systemName: "arrow.up.left.and.arrow.down.right").font(.system(size: 16, weight: .semibold)).foregroundStyle(.white)
                 .frame(width: 40, height: 40).contentShape(.circle)
-                .glassEffect(.regular.tint(.black.opacity(0.07)), in: .circle)
+                .glassEffect(.clear, in: .circle)
         }
         .buttonStyle(.plain)
         .accessibilityLabel("全屏观看")

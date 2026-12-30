@@ -10,16 +10,18 @@ struct LiveChatList: View {
     @State private var isTouching = false
     @State private var position = ScrollPosition(edge: .bottom)
 
+    /// 送礼消息不进聊天区，单独在送礼区显示
+    private var lines: [LiveChat.Message] { chat.messages.filter { $0.kind != .gift } }
     private var missed: Int {
-        guard let last = held?.last?.id, let i = chat.messages.lastIndex(where: { $0.id == last }) else { return held == nil ? 0 : chat.messages.count }
-        return chat.messages.count - 1 - i
+        guard let last = held?.last?.id, let i = lines.lastIndex(where: { $0.id == last }) else { return held == nil ? 0 : lines.count }
+        return lines.count - 1 - i
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 5) {
-                    ForEach(held ?? chat.messages) { m in
+                    ForEach(held ?? lines) { m in
                         LiveLine(message: m).transition(.move(edge: .bottom).combined(with: .opacity))
                     }
                 }
@@ -30,11 +32,11 @@ struct LiveChatList: View {
             .defaultScrollAnchor(.bottom)
             .scrollPosition($position)
             .scrollBounceBehavior(.basedOnSize)
-            .onChange(of: chat.messages.last, initial: true) { if held == nil, !isTouching { position.scrollTo(edge: .bottom) } }
+            .onChange(of: lines.last, initial: true) { if held == nil, !isTouching { position.scrollTo(edge: .bottom) } }
             .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.height } action: { _, _ in if held == nil { position.scrollTo(edge: .bottom) } }
             .onScrollPhaseChange { _, phase in isTouching = phase == .tracking || phase == .interacting || phase == .decelerating }
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y + $0.containerSize.height > $0.contentSize.height - 24 } action: { _, atEnd in
-                if atEnd { held = nil } else if isTouching, held == nil { held = chat.messages }
+                if atEnd { held = nil } else if isTouching, held == nil { held = lines }
             }
             .mask {
                 VStack(spacing: 0) {
@@ -47,7 +49,7 @@ struct LiveChatList: View {
                     Button("\(missed) 条新消息", systemImage: "chevron.down") { held = nil; withAnimation(.smooth(duration: 0.3)) { position.scrollTo(edge: .bottom) } }
                         .font(.footnote.weight(.medium)).monospacedDigit().buttonStyle(.plain)
                         .padding(.horizontal, 14).frame(height: 34).contentShape(.capsule)
-                        .glassEffect(.regular, in: .capsule)
+                        .glassEffect(.clear, in: .capsule)
                         .transition(.opacity)
                 }
             }
@@ -59,7 +61,7 @@ struct LiveChatList: View {
             }
         }
         .foregroundStyle(.white)
-        .animation(.smooth(duration: 0.25), value: chat.messages.last)
+        .animation(.smooth(duration: 0.25), value: lines.last)
         .animation(.smooth(duration: 0.25), value: chat.passing?.id)
     }
 }
@@ -99,7 +101,7 @@ private extension View {
 }
 
 /// 礼物图、大表情、牌子：透明底，没下来之前不占灰块
-private struct LiveImage: View {
+struct LiveImage: View {
     let url: URL
     @State private var image: UIImage?
     var body: some View {
@@ -130,5 +132,71 @@ struct FlyingChat: UIViewRepresentable {
         override init(frame: CGRect) { super.init(frame: frame); isUserInteractionEnabled = false; addSubview(lines) }
         required init?(coder: NSCoder) { fatalError() }
         override func layoutSubviews() { super.layoutSubviews(); lines.frame = CGRect(x: 0, y: 0, width: bounds.width - right, height: bounds.height) }
+    }
+}
+
+
+/// 送礼独立区：最近的礼物横着排，不跟聊天混在一起。点开看全部
+struct GiftStrip: View {
+    let chat: LiveChat
+    let open: () -> Void
+    private var gifts: [LiveChat.Message] { Array(chat.messages.filter { $0.kind == .gift }.suffix(6)) }
+    var body: some View {
+        if !gifts.isEmpty {
+            Button(action: open) {
+                HStack(spacing: 8) {
+                    Image(systemName: "gift.fill").foregroundStyle(.pink)
+                    ForEach(gifts) { g in
+                        HStack(spacing: 4) {
+                            if let u = g.image { LiveImage(url: u).frame(width: 22, height: 22) }
+                            Text(g.count > 1 ? "×\(g.count)" : g.name).font(.caption.weight(.semibold)).lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 0)
+                    Image(systemName: "chevron.right").font(.caption2).foregroundStyle(.white.opacity(0.6))
+                }
+                .foregroundStyle(.white)
+                .padding(.horizontal, 12).frame(height: 38).contentShape(.capsule)
+                .glassEffect(.clear, in: .capsule)
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("送礼区")
+            .transition(.move(edge: .bottom).combined(with: .opacity))
+        }
+    }
+}
+
+/// 送礼面板：本场收到的礼物。当前接口只能收、不能送，送礼要走抖音官方入口
+struct GiftPanel: View {
+    let chat: LiveChat
+    private var gifts: [LiveChat.Message] { Array(chat.messages.filter { $0.kind == .gift }.reversed()) }
+    var body: some View {
+        NavigationStack {
+            Group {
+                if gifts.isEmpty {
+                    ContentUnavailableView("还没有礼物", systemImage: "gift")
+                } else {
+                    List(gifts) { g in
+                        HStack(spacing: 10) {
+                            if let u = g.image { LiveImage(url: u).frame(width: 36, height: 36) }
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(g.name).font(.subheadline.weight(.semibold))
+                                Text(g.text).font(.caption).foregroundStyle(.secondary)
+                            }
+                            Spacer()
+                            if g.count > 1 { Text("×\(g.count)").font(.subheadline.weight(.semibold).monospacedDigit()) }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("送礼")
+            .navigationBarTitleDisplayMode(.inline)
+            .safeAreaBar(edge: .bottom) {
+                Text("当前接口不支持直接送礼，送礼请在抖音官方直播间操作")
+                    .font(.footnote).foregroundStyle(.secondary).padding(.vertical, 10)
+            }
+        }
+        .presentationDetents([.medium, .large])
+        .preferredColorScheme(.dark)
     }
 }

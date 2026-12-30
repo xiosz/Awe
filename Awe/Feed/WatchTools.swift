@@ -11,31 +11,48 @@ struct WatchTools: View {
     let namesOnRight: Bool
     let room: CGFloat
     let opensUp: Bool
+    var edgeShift: CGFloat = 0
     @Binding var isOpen: Bool
     let onShow: (Bool) -> Void
     @Environment(AweClient.self) private var client
     @Environment(Router.self) private var router
 
-    var body: some View { ToolStrip(items: items, press: press, namesOnRight: namesOnRight, room: room, opensUp: opensUp, isOpen: $isOpen, onShow: onShow) }
+    var body: some View { ToolStrip(items: items, press: press, namesOnRight: namesOnRight, room: room, opensUp: opensUp, edgeShift: edgeShift, isOpen: $isOpen, onShow: onShow) }
 
     private var items: [ToolItem] {
-        let search = ToolItem(title: "搜索", symbol: "magnifyingglass", action: .run { router.open(.search) })
+        // 私信移进工具条，替换原来的搜索（搜索在顶部频道栏）
+        let messages = ToolItem(title: "私信", symbol: "bubble.left.and.bubble.right", hasNews: router.allUnread > 0, action: .run { router.open(.messages) })
         let home = ToolItem(title: "首页", symbol: "square.grid.2x2", action: .run(router.back))
+        let back = ToolItem(title: "返回", symbol: "chevron.backward", action: .run(router.back))
         let settings = ToolItem(title: "设置", symbol: "gearshape", action: .run { router.open(.settings) })
         let me = ToolItem(title: "我", symbol: "person", action: .run { router.open(.me) })
         // 数据流没有下拉刷新，换一批放这里
         let refresh = ToolItem(title: "刷新", symbol: "arrow.clockwise", action: .run { Task { await model.reload() } })
-        let head = isMain ? [refresh, home, me, search] : [search]
+        let head = isMain ? [refresh, home, me, messages] : [back, messages]
         guard let post = model.current, post.live == nil else { return head + [settings] }
 
+        // 评论区原来的「更多」移进工具条：清晰度、倍速、保存、不感兴趣
         let tools = PostTools(post: post, model: model, client: client, router: router)
-        if post.isGallery {
-            return head + [
-                    ToolItem(title: "保存", symbol: "square.and.arrow.down", action: .run(tools.save)),
-                    ToolItem(title: "不感兴趣", symbol: "hand.thumbsdown", action: .run(tools.dislike)), settings]
+        let more = ToolItem(title: "更多", symbol: "ellipsis", action: .menu { moreMenu(post, tools) })
+        return head + [more, settings]
+    }
+
+    private func moreMenu(_ post: Post, _ tools: PostTools) -> [UIMenuElement] {
+        var out: [UIMenuElement] = []
+        if !post.isGallery {
+            if !post.qualities.isEmpty {
+                let current = model.pool.clock.pendingQuality ?? model.pool.clock.quality
+                out.append(UIMenu(title: "清晰度", image: UIImage(systemName: "sparkles.tv"), options: .singleSelection, children: ([.auto] + post.qualities).map { q in
+                    UIAction(title: q.title, state: q == current ? .on : .off) { [model] _ in model.pool.setQuality(q) }
+                }))
+            }
+            out.append(UIMenu(title: "倍速", image: UIImage(systemName: "gauge.with.dots.needle.67percent"), options: .singleSelection, children: tools.rates.map { r in
+                UIAction(title: r == 1 ? "正常" : r.speed, state: r == model.pool.rate ? .on : .off) { [model] _ in model.pool.rate = r }
+            }))
         }
-        // 视频的那些（听抖音、倍速、清晰度、保存、不感兴趣）挪到长按画面的轮盘里了，工具只留导航
-        return head + [settings]
+        out.append(UIAction(title: "保存到相册", image: UIImage(systemName: "square.and.arrow.down")) { _ in tools.save() })
+        out.append(UIAction(title: "不感兴趣", image: UIImage(systemName: "hand.thumbsdown")) { _ in tools.dislike() })
+        return out
     }
 }
 
